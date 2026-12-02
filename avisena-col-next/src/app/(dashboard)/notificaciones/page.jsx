@@ -128,7 +128,7 @@ export default function Page() {
         <div style={styles.header}>
           <div style={styles.headerText}>
             <h1 style={styles.title}>Centro de Notificaciones</h1>
-            <p className="text-slate-500 dark:text-slate-400 text-lg font-normal">Sincronizado en tiempo real con Galpones A-1 al B-4.</p>
+            <p className="text-slate-500 dark:text-slate-400 text-lg font-normal">Sincronizado en tiempo real con tus Galpones </p>
           </div>
           
           <div style={styles.btnGroup}>

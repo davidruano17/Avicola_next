@@ -1,6 +1,6 @@
-# Manual de Usuario — AVISENA COL
+# Inicio — AVISENA COL
 
-Bienvenido al manual de usuario de **AVISENA COL**, una aplicación web para el registro y seguimiento de las operaciones de una unidad avícola.
+Bienvenido a **AVISENA COL**, una aplicación web para el registro y seguimiento de las operaciones de una unidad avícola.
 
 | Campo | Información |
 |---|---|
@@ -13,13 +13,15 @@ Bienvenido al manual de usuario de **AVISENA COL**, una aplicación web para el 
 ## ¿Qué puede hacer en AVISENA?
 
 - Consultar indicadores en el inicio.
-- Gestionar usuarios si cuenta con el rol administrativo.
+- Gestionar usuarios, únicamente con el rol Instructor Líder.
 - Administrar galpones de aves y lotes.
 - Registrar producción y clasificación de huevos.
 - Registrar mortalidad, morbilidad y tratamientos.
 - Consultar reportes.
-- Registrar movimientos financieros si cuenta con permisos administrativos.
+- Registrar movimientos financieros, únicamente con el rol Instructor Líder.
 - Revisar notificaciones y usar el asistente avícola.
+
+Consulte [Acceso por roles](user-manual/roles/02-roles-operativos.md) para ver las funciones disponibles para cada grupo.
 
 ## Requisitos
 
@@ -30,11 +32,8 @@ Bienvenido al manual de usuario de **AVISENA COL**, una aplicación web para el 
 
 ## Roles
 
-Las opciones disponibles pueden variar:
-
-- **Administrador o Instructor Líder:** Acceso a gestión de usuarios y finanzas.
-- **Aprendiz:** Acceso operativo según los permisos configurados.
-- **Investigador:** Acceso según los permisos configurados.
+- **Instructor Líder:** Puede acceder a todas las funciones operativas, además de Gestión de Usuarios y Finanzas.
+- **Demás roles:** Pueden acceder a las funciones operativas; no tienen acceso a Gestión de Usuarios ni Finanzas.
 
 !!! info "Uso seguro"
     No comparta su usuario ni su contraseña. Cierre la sesión al finalizar el trabajo.
