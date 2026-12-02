@@ -8,5 +8,6 @@
         "${workspaceFolder}/backend",
         "${workspaceFolder}/backend/apps"
     ],
-    "python.envFile": "${workspaceFolder}/backend/.env"
+    "python.envFile": "${workspaceFolder}/backend/.env",
+    "python.analysis.diagnosticsSource": "Pylance + Pyrefly"
 }

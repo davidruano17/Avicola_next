@@ -1,0 +1,35 @@
+name: Publicar manual de usuario
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "Docs/**"
+      - "mkdocs.yml"
+      - "requirements-docs.txt"
+      - ".github/workflows/deploy-user-manual.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Instalar MkDocs Material
+        run: pip install -r requirements-docs.txt
+
+      - name: Validar el manual
+        run: mkdocs build --strict
+
+      - name: Publicar en GitHub Pages
+        run: mkdocs gh-deploy --force
