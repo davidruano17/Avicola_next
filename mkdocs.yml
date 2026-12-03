@@ -1,0 +1,58 @@
+site_name: AVISENA COL
+site_description: Manual técnico y manual de usuario de AVISENA COL basado en documentación como código
+docs_dir: Docs
+exclude_docs: |
+  README.md
+extra_css:
+  - stylesheets/custom.css
+theme:
+  name: material
+  language: es
+  features:
+    - navigation.sections
+    - navigation.expand
+    - navigation.tabs
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+nav:
+  - Inicio: index.md
+  - Manual de Usuario:
+      - Descripción general: user-manual/index.md
+      - Primeros pasos: user-manual/01-primeros-pasos.md
+      - Perfil y cuenta: user-manual/02-perfil-cuenta.md
+      - Guías operativas: user-manual/03-guias-operativas.md
+      - Acceso por roles:
+          - Instructor Líder: user-manual/roles/01-instructor-lider.md
+          - Roles operativos: user-manual/roles/02-roles-operativos.md
+      - Preguntas frecuentes: user-manual/04-preguntas-frecuentes.md
+      - Resolución de problemas: user-manual/05-resolucion-problemas.md
+      - Control de cambios: user-manual/06-control-cambios.md
+  - Manual Técnico:
+      - Inicio: technical-manual/index.md
+      - Contexto y glosario:
+          - Propósito y alcance: 01-contexto/proposito-alcance.md
+          - Glosario y convenciones: 01-contexto/glosario.md
+      - Arquitectura y datos:
+          - Arquitectura lógica: 02-arquitectura/arquitectura-logica.md
+          - Modelo conceptual: 02-arquitectura/modelo-datos-conceptual.md
+          - Modelo físico: 02-arquitectura/modelo-datos-fisico.md
+      - Despliegue:
+          - Requisitos previos: 03-despliegue/requisitos-previos.md
+          - Variables de entorno: 03-despliegue/variables-entorno.md
+          - Instalación local: 03-despliegue/instalacion-local.md
+      - APIs e interfaces:
+          - Autenticación y seguridad: 04-apis-interfaces/autenticacion-seguridad.md
+          - Endpoints: 04-apis-interfaces/endpoints-openapi.md
+          - Interfaces: 04-apis-interfaces/interfaces.md
+      - Mantenimiento:
+          - Logs y monitoreo: 05-mantenimiento-operaciones/logs-monitoreo.md
+          - Respaldos y recuperación: 05-mantenimiento-operaciones/backups-recuperacion.md
+          - Trazabilidad: 05-mantenimiento-operaciones/trazabilidad-cambios.md
+          - Plantilla ADR: 05-mantenimiento-operaciones/adr/ADR-000-template.md
+      - Referencias: referencias.md

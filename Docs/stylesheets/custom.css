@@ -1,0 +1,54 @@
+:root {
+  --md-primary-fg-color: #49e619;
+  --md-primary-fg-color--light: #71ed4d;
+  --md-primary-fg-color--dark: #3cd110;
+  --md-primary-bg-color: #111b0e;
+  --md-primary-bg-color--light: rgba(17, 27, 14, 0.7);
+  --md-accent-fg-color: #00695c;
+  --md-accent-fg-color--transparent: rgba(0, 105, 92, 0.1);
+}
+
+.md-tabs__list {
+  justify-content: center;
+  align-items: center;
+}
+
+.md-tabs__item--active > .md-tabs__link {
+  border-radius: 0.2rem 0.2rem 0 0;
+  background-color: rgba(0, 105, 92, 0.28);
+  box-shadow: inset 0 -3px var(--md-accent-fg-color), 0 2px 5px rgba(0, 0, 0, 0.15);
+  font-weight: 800;
+}
+
+.md-nav__item--nested > .md-nav__link {
+  font-weight: 800;
+}
+
+.md-nav__link--active {
+  border-radius: 0.2rem;
+  background-color: rgba(73, 230, 25, 0.12);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.12);
+  font-weight: 700;
+}
+
+@media screen and (min-width: 76.25em) {
+  .md-tabs {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    background-color: transparent;
+    pointer-events: none;
+  }
+
+  .md-tabs__list {
+    pointer-events: auto;
+  }
+
+  .md-tabs__link,
+  .md-tabs__link--active {
+    color: #111b0e !important;
+    opacity: 1 !important;
+  }
+}
