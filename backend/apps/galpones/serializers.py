@@ -1,5 +1,4 @@
 import re
-from datetime import date, time
 from rest_framework import serializers
 from .models import Galpon
 
@@ -27,7 +26,7 @@ def resolver_galpon(valor, galpon_id_explicit=None):
     - galpon_id_explicit (ID primario exacto cuando el frontend envía galponId)
     - Número de galpón (galp_numero_galpon: e.g. 1, "01", "Galpón 1", "Lote 02")
     - Instancia de Galpon o diccionario
-    Si el galpón aún no existe en MySQL, lo crea automáticamente con galp_numero_galpon.
+    Un identificador inexistente se rechaza; esta función nunca crea galpones.
     """
     if isinstance(valor, Galpon):
         return valor
@@ -79,23 +78,7 @@ def resolver_galpon(valor, galpon_id_explicit=None):
         if g_id:
             return g_id
 
-    first_g = Galpon.objects.order_by('galp_numero_galpon', 'galpon_id').first()
-    if first_g and val_int is None:
-        return first_g
-
-    lote_num = val_int if val_int is not None else 1
-    return Galpon.objects.create(
-        galp_numero_galpon=lote_num,
-        galp_fecha_ingreso=date.today(),
-        galp_hora_ingreso=time(8, 0),
-        galp_peso_promedio=1200.00,
-        galp_numero_aves=1000,
-        galp_numero_aves_inicial=1000,
-        galp_semana_de_vida=18,
-        galp_linea_de_aves='Hy-line brown',
-        galp_responsable='Instructor Líder (Admin)',
-        galp_observaciones='Galpón registrado automáticamente',
-    )
+    raise serializers.ValidationError({'galpon': 'El galpón indicado no existe.'})
 
 
 def extraer_peso_numerico(valor):
@@ -133,6 +116,14 @@ class GalponSerializer(serializers.ModelSerializer):
             'galp_observaciones',
         ]
         read_only_fields = ['galpon_id']
+
+    def validate_galp_numero_galpon(self, value):
+        galpones_con_numero = Galpon.objects.filter(galp_numero_galpon=value)
+        if self.instance:
+            galpones_con_numero = galpones_con_numero.exclude(galpon_id=self.instance.galpon_id)
+        if galpones_con_numero.exists():
+            raise serializers.ValidationError(f'El galpón {value} ya está creado. Elige otro número.')
+        return value
 
     def to_internal_value(self, data):
         data = data.copy() if hasattr(data, 'copy') else dict(data)

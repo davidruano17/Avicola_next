@@ -6,7 +6,7 @@ import { Calendar, RotateCcw, BarChart3, Filter } from "lucide-react";
 export default function FiltrosReportes({
   filtros,
   setFiltros,
-  listaGalpones = ["01", "02"],
+  listaGalpones = [],
   generarReporte,
   cambiarTipoReporte,
   limpiarFiltros,
@@ -18,47 +18,32 @@ export default function FiltrosReportes({
     });
   };
 
-  // Garantizar que 'Galpón 01' vaya primero y 'Galpón 02' de segundo
   const galponesOrdenados = useMemo(() => {
     const mapa = new Map();
-    // Siempre asegurar 1 (01) y 2 (02) en las primeras posiciones
-    mapa.set(1, "01");
-    mapa.set(2, "02");
-
-    (listaGalpones || []).forEach((g) => {
-      if (!g) return;
-      const limpio = String(g)
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/^galp[oó]n\s*/i, "")
+    (listaGalpones || []).forEach((galpon) => {
+      const raw = typeof galpon === 'object'
+        ? galpon.galp_numero_galpon ?? galpon.numeroGalpon ?? galpon.galpon ?? galpon.lote ?? galpon.galpon_id ?? galpon.id
+        : galpon;
+      if (raw == null || raw === '') return;
+      const limpio = String(raw)
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/^galpon\s*/i, '')
         .trim();
-      const num = parseInt(limpio, 10);
-      if (!isNaN(num) && num > 0) {
-        if (!mapa.has(num)) {
-          mapa.set(num, String(num).padStart(2, "0"));
-        }
+      const digitos = limpio.match(/\d+/)?.[0];
+      if (digitos) {
+        const valor = String(Number(digitos));
+        mapa.set(valor, valor);
       } else if (limpio) {
-        if (!mapa.has(limpio)) {
-          mapa.set(limpio, limpio);
-        }
+        mapa.set(limpio, limpio);
       }
     });
 
-    const claves = Array.from(mapa.keys());
-    const numericos = claves
-      .filter((k) => typeof k === "number")
-      .sort((a, b) => a - b);
-    const noNumericos = claves
-      .filter((k) => typeof k !== "number")
-      .sort((a, b) => String(a).localeCompare(String(b)));
-
-    return [...numericos, ...noNumericos].map((k) => {
-      const val = mapa.get(k);
-      return {
-        value: val,
-        label: `Galpón ${val}`,
-      };
-    });
+    return [...mapa.entries()]
+      .sort(([a], [b]) => Number.isFinite(Number(a)) && Number.isFinite(Number(b))
+        ? Number(a) - Number(b)
+        : String(a).localeCompare(String(b)))
+      .map(([value, numero]) => ({ value, label: `Galp\u00f3n ${numero}` }));
   }, [listaGalpones]);
 
   const valorSeleccionado = useMemo(() => {

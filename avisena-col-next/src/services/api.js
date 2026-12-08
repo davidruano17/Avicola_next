@@ -8,17 +8,33 @@
 const SYNC_QUEUE_KEY = 'avisena_sync_queue';
 
 export function getApiBaseUrl() {
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    if (typeof window !== 'undefined' && window.location.hostname) {
-      try {
-        const parsed = new URL(process.env.NEXT_PUBLIC_API_URL);
-        if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
-          parsed.hostname = window.location.hostname;
-          return parsed.toString().replace(/\/+$/, '');
-        }
-      } catch (_) {}
+  const configuredUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+
+  if (configuredUrl) {
+    let parsed;
+    try {
+      parsed = new URL(configuredUrl);
+    } catch {
+      throw new Error('NEXT_PUBLIC_API_URL debe ser una URL válida.');
     }
-    return process.env.NEXT_PUBLIC_API_URL.replace(/\/+$/, '');
+
+    if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
+      throw new Error('NEXT_PUBLIC_API_URL debe usar HTTPS en producción.');
+    }
+
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      typeof window !== 'undefined' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      parsed.hostname = window.location.hostname;
+    }
+
+    return parsed.toString().replace(/\/+$/, '');
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Configura NEXT_PUBLIC_API_URL con la URL HTTPS de Django en Render.');
   }
   if (typeof window !== 'undefined' && window.location.hostname) {
     return `http://${window.location.hostname}:8000/api`;
@@ -28,7 +44,7 @@ export function getApiBaseUrl() {
 
 function getAuthHeader() {
   if (typeof window === 'undefined') return {};
-  const token = localStorage.getItem('user_token') || ('token-' + (localStorage.getItem('user_id') || 'admin'));
+  const token = localStorage.getItem('user_token');
   if (token) {
     return { Authorization: `Bearer ${token}` };
   }
@@ -345,6 +361,7 @@ async function request(endpoint, options = {}, isRetry = false) {
     // Si falló por desconexión en operaciones de escritura (POST, PUT, PATCH, DELETE),
     // guardar automáticamente en la cola offline para evitar pérdida de datos
     if (
+      !err.status &&
       !isRetry &&
       ['POST', 'PUT', 'PATCH', 'DELETE'].includes(metodo) &&
       !endpoint.includes('auth/') &&

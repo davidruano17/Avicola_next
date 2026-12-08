@@ -12,4 +12,5 @@ urlpatterns = [
     path('api/finanzas/', include('apps.finanzas.urls')),
     path('api/notificaciones/', include('apps.notificaciones.urls')),
     path('api/reportes/', include('apps.reportes.urls')),
+    path('api/historial/', include('apps.trazabilidad.urls')),
 ]

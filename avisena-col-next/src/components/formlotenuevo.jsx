@@ -66,7 +66,8 @@ const obtenerSemanaCalculada = (linea, pesoPromedio) => {
   return pesoEnGramos === null ? null : calcularSemana(linea, pesoEnGramos);
 };
 
-export default function FormLoteNuevo({ onSubmit, onClose, initialData = null }) {
+export default function FormLoteNuevo({ onSubmit, onClose, initialData = null, galponesExistentes = [] }) {
+  const [errorGalpon, setErrorGalpon] = useState('');
   const [formData, setFormData] = useState(() => ({
     fecha: initialData?.fecha || '',
     hora: initialData?.hora || '',
@@ -100,6 +101,22 @@ export default function FormLoteNuevo({ onSubmit, onClose, initialData = null })
   });
 
   const isEditing = Boolean(initialData?.id);
+  const numeroGalponNormalizado = (valor) => {
+    const coincidencia = String(valor || '').match(/\d+/);
+    return coincidencia ? String(Number(coincidencia[0])) : '';
+  };
+  const galponDuplicado = (valor) => {
+    const numero = numeroGalponNormalizado(valor);
+    if (!numero) return false;
+    return galponesExistentes.some((galpon) => {
+      const idActual = Number(galpon.galpon_id ?? galpon.id);
+      const idEditado = Number(initialData?.galpon_id ?? initialData?.id);
+      if (isEditing && idActual === idEditado) return false;
+      return numeroGalponNormalizado(
+        galpon.galp_numero_galpon ?? galpon.numeroGalpon ?? galpon.galpon ?? galpon.lote
+      ) === numero;
+    });
+  };
 
   useEffect(() => {
     if (isEditing) return;
@@ -175,6 +192,7 @@ export default function FormLoteNuevo({ onSubmit, onClose, initialData = null })
   const handleLoteChange = (e) => {
     const value = e.target.value;
     setLoteOption(value);
+    setErrorGalpon('');
 
     if (value === 'otro') {
       setOtroGalpon('');
@@ -212,6 +230,11 @@ export default function FormLoteNuevo({ onSubmit, onClose, initialData = null })
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (!isEditing && galponDuplicado(formData.galpon)) {
+      setErrorGalpon(`El galpón ${numeroGalponNormalizado(formData.galpon)} ya está creado. Elige otro número.`);
+      return;
+    }
+    setErrorGalpon('');
     const semanaCalculada = obtenerSemanaCalculada(formData.linea, formData.pesopromedio);
     onSubmit({
       ...formData,
@@ -277,8 +300,8 @@ export default function FormLoteNuevo({ onSubmit, onClose, initialData = null })
                   onChange={handleLoteChange}
                 >
                   <option value="">Seleccionar galpón...</option>
-                  <option value="1">1</option>
-                  <option value="2">2</option>
+                  <option value="1" disabled={!isEditing && galponDuplicado('1')}>1{!isEditing && galponDuplicado('1') ? ' (ya creado)' : ''}</option>
+                  <option value="2" disabled={!isEditing && galponDuplicado('2')}>2{!isEditing && galponDuplicado('2') ? ' (ya creado)' : ''}</option>
                   <option value="otro">Otro</option>
                 </select>
                 {loteOption === 'otro' && (
@@ -292,9 +315,13 @@ export default function FormLoteNuevo({ onSubmit, onClose, initialData = null })
                     onChange={(e) => {
                       const galpon = e.target.value;
                       setOtroGalpon(galpon);
+                      setErrorGalpon('');
                       setFormData((prev) => ({ ...prev, galpon }));
                     }}
                   />
+                )}
+                {errorGalpon && (
+                  <p className="mt-2 text-sm font-semibold text-red-600" role="alert">{errorGalpon}</p>
                 )}
 
               </div>

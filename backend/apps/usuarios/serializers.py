@@ -2,7 +2,37 @@ from rest_framework import serializers
 from django.contrib.auth.hashers import make_password, check_password
 from django.db.models import Q
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.exceptions import AuthenticationFailed, InvalidToken
 from .models import Rol, Usuario
+
+
+class UsuarioTokenRefreshSerializer(TokenRefreshSerializer):
+    """Renueva tokens comprobando al usuario de la tabla propia de AVISENA."""
+
+    def validate(self, attrs):
+        refresh = self.token_class(attrs['refresh'])
+        user_id = refresh.payload.get('user_id') or refresh.payload.get('usuario_id')
+        if not user_id:
+            raise InvalidToken('El token no contiene una identificación de usuario válida.')
+
+        usuario = Usuario.objects.filter(usuario_id=user_id).first()
+        if not usuario or usuario.usu_estado != Usuario.Estado.ACTIVO:
+            raise AuthenticationFailed('La sesión no pertenece a un usuario activo.')
+
+        data = {'access': str(refresh.access_token)}
+        if api_settings.ROTATE_REFRESH_TOKENS:
+            if api_settings.BLACKLIST_AFTER_ROTATION:
+                try:
+                    refresh.blacklist()
+                except AttributeError:
+                    pass
+            refresh.set_jti()
+            refresh.set_exp()
+            refresh.set_iat()
+            data['refresh'] = str(refresh)
+        return data
 
 class RolSerializer(serializers.ModelSerializer):
     nombre = serializers.CharField(source='rol_nombre', required=False)
@@ -281,12 +311,6 @@ class LoginSerializer(serializers.Serializer):
             Q(usu_No_doc_identificacion=identificador)
         ).first()
 
-        # Si se usó una palabra clave demo ('admin', 'aprendiz', 'investigador')
-        if not usuario and identificador.lower() in ['admin', 'aprendiz', 'investigador']:
-            from .utils import get_or_create_demo_users
-            usuarios_demo = get_or_create_demo_users()
-            usuario = usuarios_demo.get(identificador.lower())
-
         if not usuario:
             raise serializers.ValidationError("Credenciales de acceso incorrectas. Verifique correo y contraseña.")
 
@@ -297,10 +321,12 @@ class LoginSerializer(serializers.Serializer):
         if not password:
             raise serializers.ValidationError("Debe ingresar su contraseña.")
 
-        password_valida = (
-            check_password(password, usuario.usu_password) or 
-            (usuario.usu_password == password)
-        )
+        password_valida = check_password(password, usuario.usu_password)
+        if not password_valida and usuario.usu_password == password:
+            # Compatibilidad temporal: migrar el hash al validar cuentas heredadas.
+            usuario.usu_password = make_password(password)
+            usuario.save(update_fields=['usu_password'])
+            password_valida = True
         if not password_valida:
             raise serializers.ValidationError("Credenciales de acceso incorrectas. Verifique correo y contraseña.")
 

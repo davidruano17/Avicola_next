@@ -6,6 +6,54 @@ from apps.galpones.models import Galpon
 from apps.galpones.serializers import resolver_galpon, obtener_numero_galpon
 
 
+def _parse_meta_obs(obs):
+    meta = {}
+    if not obs or not obs.startswith('[META:'):
+        return meta, obs or ""
+    try:
+        fin = obs.find(']')
+        if fin != -1:
+            header = obs[6:fin]
+            clean_obs = obs[fin + 1:].strip()
+            for part in header.split(';'):
+                if '=' in part:
+                    k, v = part.split('=', 1)
+                    meta[k.strip()] = v.strip()
+            return meta, clean_obs
+    except Exception:
+        pass
+    return meta, obs or ""
+
+
+def es_produccion_anulada(obj):
+    if not obj:
+        return False
+    meta, _ = _parse_meta_obs(getattr(obj, 'prod_observaciones', '') or '')
+    return meta.get('Est', '').lower() == 'anulado' or meta.get('Anulado') == '1'
+
+
+def es_clasificacion_anulada(obj):
+    if not obj:
+        return False
+    meta, _ = _parse_meta_obs(getattr(obj, 'clas_observaciones', '') or '')
+    return meta.get('Est', '').lower() == 'anulado' or meta.get('Anulado') == '1'
+
+
+def marcar_observacion_anulada(obs_actual, max_len=300):
+    meta, clean_obs = _parse_meta_obs(obs_actual or '')
+    meta['Est'] = 'Anulado'
+    meta_parts = [f"{k}={v}" for k, v in meta.items() if v != '']
+    header = f"[META:{';'.join(meta_parts)}]"
+    if len(header) >= max_len:
+        # Priorizar conservar Est=Anulado dentro del límite
+        header = "[META:Est=Anulado]"
+        return f"{header} {clean_obs}".strip()[:max_len]
+    espacio_obs = max_len - len(header) - (1 if clean_obs else 0)
+    if clean_obs and espacio_obs > 0:
+        return f"{header} {clean_obs[:espacio_obs]}".strip()
+    return header[:max_len]
+
+
 class ProduccionHuevosSerializer(serializers.ModelSerializer):
     """
     Serializador de ProduccionHuevos 100% alineado con el frontend Next.js (prodfunfinal).
@@ -40,6 +88,8 @@ class ProduccionHuevosSerializer(serializers.ModelSerializer):
     trabajador = serializers.SerializerMethodField(read_only=True)
     galpon = serializers.SerializerMethodField(read_only=True)
     galpon_id = serializers.IntegerField(source='galpon.galpon_id', read_only=True)
+    anulado = serializers.SerializerMethodField(read_only=True)
+    estado = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = ProduccionHuevos
@@ -65,6 +115,8 @@ class ProduccionHuevosSerializer(serializers.ModelSerializer):
             'totalHuevos',
             'huevos',
             'clasificado',
+            'anulado',
+            'estado',
             'lineaGenetica',
             'trabajador',
             'galpon',
@@ -127,7 +179,13 @@ class ProduccionHuevosSerializer(serializers.ModelSerializer):
         return self.get_totalHuevos(obj)
 
     def get_clasificado(self, obj):
-        return hasattr(obj, 'clasificacion')
+        return hasattr(obj, 'clasificacion') and not es_clasificacion_anulada(obj.clasificacion)
+
+    def get_anulado(self, obj):
+        return es_produccion_anulada(obj)
+
+    def get_estado(self, obj):
+        return 'Anulado' if es_produccion_anulada(obj) else 'Activo'
 
     def get_galpon(self, obj):
         if not obj.galpon:
@@ -135,6 +193,8 @@ class ProduccionHuevosSerializer(serializers.ModelSerializer):
         return f"Galpón {obtener_numero_galpon(obj.galpon)}"
 
     def to_internal_value(self, data):
+        if self.instance and es_produccion_anulada(self.instance):
+            raise serializers.ValidationError({'detail': 'No se puede modificar una producción que ha sido anulada.'})
         data = data.copy() if hasattr(data, 'copy') else dict(data)
 
         # Mapeo de fecha
@@ -183,7 +243,11 @@ class ProduccionHuevosSerializer(serializers.ModelSerializer):
 
         # Resolución de Galpón
         raw_galpon = data.get('galpon') or data.get('galpon_id') or data.get('galponOrigen')
-        galpon_obj = resolver_galpon(raw_galpon)
+        galpon_obj = (
+            self.instance.galpon
+            if self.instance and not raw_galpon
+            else resolver_galpon(raw_galpon)
+        )
 
         # Preservación de metadatos (Trabajador, Línea Genética) en prod_observaciones
         trab = str(data.get('trabajador') or '').strip()
@@ -242,6 +306,9 @@ class ClasificacionHuevosSerializer(serializers.ModelSerializer):
     obs = serializers.SerializerMethodField(read_only=True)
     detalles = serializers.SerializerMethodField(read_only=True)
     sobrantesSiguiente = serializers.SerializerMethodField(read_only=True)
+    anulado = serializers.SerializerMethodField(read_only=True)
+    estado = serializers.SerializerMethodField(read_only=True)
+    produccion_id = serializers.IntegerField(source='produccion.produccion_id', read_only=True, allow_null=True)
 
     class Meta:
         model = ClasificacionHuevos
@@ -264,6 +331,8 @@ class ClasificacionHuevosSerializer(serializers.ModelSerializer):
             'clas_observaciones',
             'detalles',
             'sobrantesSiguiente',
+            'anulado',
+            'estado',
             'clas_huevo_tipo_A',
             'clas_huevo_tipo_AA',
             'clas_huevo_tipo_AAA',
@@ -271,6 +340,7 @@ class ClasificacionHuevosSerializer(serializers.ModelSerializer):
             'clas_huevo_tipo_C',
             'clas_huevo_tipo_Jumbo',
             'produccion',
+            'produccion_id',
             'usuario',
         ]
         read_only_fields = ['clasificacion_id', 'usuario']
@@ -364,26 +434,48 @@ class ClasificacionHuevosSerializer(serializers.ModelSerializer):
         return f"${val:,.0f}".replace(',', '.')
 
     def get_detalles(self, obj):
+        meta, _ = self._parse_metadata(obj.clas_observaciones)
+        def anterior(calibre):
+            try:
+                return max(0, int(meta.get(f'Ant{calibre}', 0)))
+            except (TypeError, ValueError):
+                return 0
+
         return {
-            'C': {'hoy': obj.clas_huevo_tipo_C or 0, 'anterior': 0, 'precio': '10.500'},
-            'B': {'hoy': obj.clas_huevo_tipo_B or 0, 'anterior': 0, 'precio': '12.000'},
-            'A': {'hoy': obj.clas_huevo_tipo_A or 0, 'anterior': 0, 'precio': '13.500'},
-            'AA': {'hoy': obj.clas_huevo_tipo_AA or 0, 'anterior': 0, 'precio': '15.000'},
-            'AAA': {'hoy': obj.clas_huevo_tipo_AAA or 0, 'anterior': 0, 'precio': '16.500'},
-            'Jumbo': {'hoy': obj.clas_huevo_tipo_Jumbo or 0, 'anterior': 0, 'precio': '18.000'},
+            'C': {'hoy': obj.clas_huevo_tipo_C or 0, 'anterior': anterior('C'), 'precio': '10.500'},
+            'B': {'hoy': obj.clas_huevo_tipo_B or 0, 'anterior': anterior('B'), 'precio': '12.000'},
+            'A': {'hoy': obj.clas_huevo_tipo_A or 0, 'anterior': anterior('A'), 'precio': '13.500'},
+            'AA': {'hoy': obj.clas_huevo_tipo_AA or 0, 'anterior': anterior('AA'), 'precio': '15.000'},
+            'AAA': {'hoy': obj.clas_huevo_tipo_AAA or 0, 'anterior': anterior('AAA'), 'precio': '16.500'},
+            'Jumbo': {'hoy': obj.clas_huevo_tipo_Jumbo or 0, 'anterior': anterior('Jumbo'), 'precio': '18.000'},
         }
 
     def get_sobrantesSiguiente(self, obj):
+        meta, _ = self._parse_metadata(obj.clas_observaciones)
+        def sobrante(calibre, total):
+            try:
+                return max(0, int(meta.get(f'Sob{calibre}', total % 30)))
+            except (TypeError, ValueError):
+                return total % 30
+
         return {
-            'C': (obj.clas_huevo_tipo_C or 0) % 30,
-            'B': (obj.clas_huevo_tipo_B or 0) % 30,
-            'A': (obj.clas_huevo_tipo_A or 0) % 30,
-            'AA': (obj.clas_huevo_tipo_AA or 0) % 30,
-            'AAA': (obj.clas_huevo_tipo_AAA or 0) % 30,
-            'Jumbo': (obj.clas_huevo_tipo_Jumbo or 0) % 30,
+            'C': sobrante('C', obj.clas_huevo_tipo_C or 0),
+            'B': sobrante('B', obj.clas_huevo_tipo_B or 0),
+            'A': sobrante('A', obj.clas_huevo_tipo_A or 0),
+            'AA': sobrante('AA', obj.clas_huevo_tipo_AA or 0),
+            'AAA': sobrante('AAA', obj.clas_huevo_tipo_AAA or 0),
+            'Jumbo': sobrante('Jumbo', obj.clas_huevo_tipo_Jumbo or 0),
         }
 
+    def get_anulado(self, obj):
+        return es_clasificacion_anulada(obj)
+
+    def get_estado(self, obj):
+        return 'Anulado' if es_clasificacion_anulada(obj) else 'Completado'
+
     def to_internal_value(self, data):
+        if self.instance and es_clasificacion_anulada(self.instance):
+            raise serializers.ValidationError({'detail': 'No se puede modificar una clasificación que ha sido anulada.'})
         data = data.copy() if hasattr(data, 'copy') else dict(data)
 
         # Fecha
@@ -393,40 +485,61 @@ class ClasificacionHuevosSerializer(serializers.ModelSerializer):
         # Si viene tabla de detalles desde frontend: tableData = { C: { hoy: 10 }, ... }
         detalles = data.get('detalles')
         if isinstance(detalles, dict):
+            metadatos_saldos = []
             if 'C' in detalles:
                 data['clas_huevo_tipo_C'] = int(detalles['C'].get('hoy') or 0)
+                metadatos_saldos.append(("C", detalles['C'].get('anterior')))
             if 'B' in detalles:
                 data['clas_huevo_tipo_B'] = int(detalles['B'].get('hoy') or 0)
+                metadatos_saldos.append(("B", detalles['B'].get('anterior')))
             if 'A' in detalles:
                 data['clas_huevo_tipo_A'] = int(detalles['A'].get('hoy') or 0)
+                metadatos_saldos.append(("A", detalles['A'].get('anterior')))
             if 'AA' in detalles:
                 data['clas_huevo_tipo_AA'] = int(detalles['AA'].get('hoy') or 0)
+                metadatos_saldos.append(("AA", detalles['AA'].get('anterior')))
             if 'AAA' in detalles:
                 data['clas_huevo_tipo_AAA'] = int(detalles['AAA'].get('hoy') or 0)
+                metadatos_saldos.append(("AAA", detalles['AAA'].get('anterior')))
             if 'Jumbo' in detalles:
                 data['clas_huevo_tipo_Jumbo'] = int(detalles['Jumbo'].get('hoy') or 0)
+                metadatos_saldos.append(("Jumbo", detalles['Jumbo'].get('anterior')))
+        else:
+            metadatos_saldos = []
 
         # Galpon
         raw_galpon = data.get('galpon') or data.get('galpon_id')
-        galpon_obj = resolver_galpon(raw_galpon)
+        galpon_obj = (
+            self.instance.galpon
+            if self.instance and not raw_galpon
+            else resolver_galpon(raw_galpon)
+        )
 
-        # Resolver produccion de forma segura (evitar fallo si es null, ID local o ya clasificada)
+        # Resolver produccion de forma segura (evitar fallo si es null, anulada o ya clasificada)
         raw_prod = data.get('produccion') or data.get('produccion_id')
-        prod_obj = None
+        prod_obj = self.instance.produccion if (self.instance and not raw_prod) else None
         if raw_prod:
             try:
                 pid = int(raw_prod)
                 if pid < 100000000000:
                     cand = ProduccionHuevos.objects.filter(produccion_id=pid).first()
-                    if cand:
-                        ya_clas = ClasificacionHuevos.objects.filter(produccion_id=pid)
-                        if self.instance:
-                            ya_clas = ya_clas.exclude(clasificacion_id=self.instance.clasificacion_id)
-                        if not ya_clas.exists():
-                            prod_obj = cand
+                    if not cand:
+                        raise serializers.ValidationError({'produccion': 'La producción indicada no existe.'})
+                    if es_produccion_anulada(cand):
+                        raise serializers.ValidationError({'produccion': 'No se puede clasificar una producción anulada.'})
+                    ya_clas = ClasificacionHuevos.objects.filter(produccion_id=pid)
+                    if self.instance:
+                        ya_clas = ya_clas.exclude(clasificacion_id=self.instance.clasificacion_id)
+                    if ya_clas.exists():
+                        raise serializers.ValidationError({'produccion': 'Esta producción ya tiene una clasificación registrada.'})
+                    prod_obj = cand
             except (ValueError, TypeError):
-                pass
-        data['produccion'] = prod_obj.produccion_id if prod_obj else None
+                raise serializers.ValidationError({'produccion': 'El identificador de producción no es válido.'})
+
+        if not prod_obj:
+            raise serializers.ValidationError({'produccion': 'Debe seleccionar una recolección de producción pendiente para clasificar.'})
+
+        data['produccion'] = prod_obj.produccion_id
 
         # Metadatos para clas_observaciones
         lote = str(data.get('lote') or '').strip()
@@ -441,6 +554,20 @@ class ClasificacionHuevosSerializer(serializers.ModelSerializer):
             meta_parts.append(f"Resp={resp}")
         if total_raw:
             meta_parts.append(f"Total={total_raw}")
+        for calibre, value in metadatos_saldos:
+            if value is not None:
+                try:
+                    meta_parts.append(f"Ant{calibre}={max(0, int(value))}")
+                except (TypeError, ValueError):
+                    raise serializers.ValidationError({'detalles': f'El saldo anterior de {calibre} debe ser un entero.'})
+        sobrantes = data.get('sobrantesSiguiente')
+        if isinstance(sobrantes, dict):
+            for calibre in ('C', 'B', 'A', 'AA', 'AAA', 'Jumbo'):
+                if calibre in sobrantes:
+                    try:
+                        meta_parts.append(f"Sob{calibre}={max(0, int(sobrantes[calibre]))}")
+                    except (TypeError, ValueError):
+                        raise serializers.ValidationError({'sobrantesSiguiente': f'El sobrante de {calibre} debe ser un entero.'})
 
         if meta_parts:
             header = f"[META:{';'.join(meta_parts)}]"
@@ -449,6 +576,26 @@ class ClasificacionHuevosSerializer(serializers.ModelSerializer):
             data['clas_observaciones'] = obs_raw[:300]
 
         ret = super().to_internal_value(data)
+        if prod_obj:
+            unidades_clasificadas = sum(
+                int(ret.get(campo, getattr(self.instance, campo, 0) if self.instance else 0) or 0)
+                for campo in (
+                    'clas_huevo_tipo_C',
+                    'clas_huevo_tipo_B',
+                    'clas_huevo_tipo_A',
+                    'clas_huevo_tipo_AA',
+                    'clas_huevo_tipo_AAA',
+                    'clas_huevo_tipo_Jumbo',
+                )
+            )
+            unidades_produccion = int(prod_obj.prod_huevos_buenos or 0)
+            if unidades_clasificadas != unidades_produccion:
+                raise serializers.ValidationError({
+                    'detalles': (
+                        'La distribución por calibre debe conservar el total de '
+                        f'{unidades_produccion} huevos buenos de la producción vinculada.'
+                    )
+                })
         if galpon_obj:
             ret['galpon'] = galpon_obj
         return ret
@@ -505,7 +652,11 @@ class AlimentacionAvesSerializer(serializers.ModelSerializer):
             data['alim_tipo_alimento'] = "Alimento Postura Fase 1"
 
         raw_galpon = data.get('galpon') or data.get('galpon_id')
-        galpon_obj = resolver_galpon(raw_galpon)
+        galpon_obj = (
+            self.instance.galpon
+            if self.instance and not raw_galpon
+            else resolver_galpon(raw_galpon)
+        )
 
         ret = super().to_internal_value(data)
         if galpon_obj:

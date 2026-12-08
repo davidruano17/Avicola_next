@@ -1,0 +1,21 @@
+# Never commit credentials or environment-specific configuration
+.env
+.env.*
+!.env.example
+backend/.env
+avisena-col-next/.env.local
+avisena-col-next/.env.*.local
+*.pem
+
+# Python
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+backend/staticfiles/
+
+# Next.js
+avisena-col-next/.next/
+avisena-col-next/out/
+avisena-col-next/node_modules/

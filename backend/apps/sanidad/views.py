@@ -1,11 +1,14 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated 
 from django.db import transaction
 from django.db.models import Q
+from apps.usuarios.permissions import IsInstructorOrReadOnly
+from rest_framework.exceptions import ValidationError
 
 from apps.galpones.models import Galpon
+from apps.galpones.serializers import obtener_numero_galpon
+from apps.notificaciones.services import notificar_evento
 from .models import MortalidadAves, MorbilidadAves, TratamientoAves
 from .serializers import (
     MortalidadAvesSerializer,
@@ -23,7 +26,7 @@ class MortalidadAvesViewSet(viewsets.ModelViewSet):
     """
     queryset = MortalidadAves.objects.select_related('galpon', 'usuario').all().order_by('-mort_fecha', '-mortalidad_id')
     serializer_class = MortalidadAvesSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsInstructorOrReadOnly]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -47,51 +50,68 @@ class MortalidadAvesViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         with transaction.atomic():
+            galpon = serializer.validated_data.get('galpon')
+            bajas = int(serializer.validated_data.get('mort_cantidad_aves') or 0)
+            galpon_bloqueado = Galpon.objects.select_for_update().get(galpon_id=galpon.galpon_id)
+            aves_actuales = galpon_bloqueado.galp_numero_aves or 0
+            if bajas > aves_actuales:
+                raise ValidationError({'cantidad': 'La cantidad de bajas supera las aves disponibles en el galpón.'})
+
             instance = serializer.save(usuario=self.request.user)
-            # Descuento atómico en Galpón
-            if instance.galpon_id:
-                try:
-                    galpon = Galpon.objects.select_for_update().get(galpon_id=instance.galpon_id)
-                    bajas = instance.mort_cantidad_aves or 0
-                    galpon.galp_numero_aves = max(0, (galpon.galp_numero_aves or 0) - bajas)
-                    galpon.save(update_fields=['galp_numero_aves'])
-                except Galpon.DoesNotExist:
-                    pass
+            galpon_bloqueado.galp_numero_aves = aves_actuales - bajas
+            galpon_bloqueado.save(update_fields=['galp_numero_aves'])
+
+            num_galpon = obtener_numero_galpon(galpon_bloqueado)
+            pct = (bajas / aves_actuales * 100) if aves_actuales > 0 else 0
+            es_critica = pct >= 2.0 or bajas >= 10
+            notificar_evento(
+                actor=self.request.user,
+                titulo=f"{'Alta mortalidad' if es_critica else 'Mortalidad registrada'}: Galpón {num_galpon}",
+                mensaje=f"{bajas} bajas registradas ({pct:.1f}% del lote). Causa: {instance.mort_causa_muerte}.",
+                noti_tipo='Mortalidad',
+                galpon=galpon_bloqueado,
+                tipo_front='critical' if es_critica else 'warning',
+                prioridad='alta' if es_critica else 'media',
+                modulo='Sanidad',
+                subtipo='mortalidad_registrada',
+                relacionado_id=instance.mortalidad_id,
+            )
 
     def perform_update(self, serializer):
         with transaction.atomic():
             old_instance = self.get_object()
             old_qty = old_instance.mort_cantidad_aves or 0
             old_gid = old_instance.galpon_id
+            new_galpon = serializer.validated_data.get('galpon', old_instance.galpon)
+            new_gid = new_galpon.galpon_id
+            new_qty = int(serializer.validated_data.get('mort_cantidad_aves', old_qty) or 0)
+            galpones_bloqueados = {
+                item.galpon_id: item
+                for item in Galpon.objects.select_for_update().filter(
+                    galpon_id__in=sorted({old_gid, new_gid})
+                ).order_by('galpon_id')
+            }
+            galpon_nuevo = galpones_bloqueados.get(new_gid)
+            if not galpon_nuevo:
+                raise ValidationError({'galpon': 'El galpón indicado no existe.'})
 
-            new_instance = serializer.save()
-            new_qty = new_instance.mort_cantidad_aves or 0
-            new_gid = new_instance.galpon_id
-
-            if old_gid == new_gid and old_gid:
-                diff = new_qty - old_qty
-                try:
-                    galpon = Galpon.objects.select_for_update().get(galpon_id=new_gid)
-                    galpon.galp_numero_aves = max(0, (galpon.galp_numero_aves or 0) - diff)
-                    galpon.save(update_fields=['galp_numero_aves'])
-                except Galpon.DoesNotExist:
-                    pass
+            if old_gid == new_gid:
+                aves_restituidas = (galpon_nuevo.galp_numero_aves or 0) + old_qty
+                if new_qty > aves_restituidas:
+                    raise ValidationError({'cantidad': 'La cantidad de bajas supera las aves disponibles en el galpón.'})
+                galpon_nuevo.galp_numero_aves = aves_restituidas - new_qty
             else:
-                # Se cambió de galpón: reintegrar al viejo y descontar del nuevo
-                if old_gid:
-                    try:
-                        old_g = Galpon.objects.select_for_update().get(galpon_id=old_gid)
-                        old_g.galp_numero_aves = (old_g.galp_numero_aves or 0) + old_qty
-                        old_g.save(update_fields=['galp_numero_aves'])
-                    except Galpon.DoesNotExist:
-                        pass
-                if new_gid:
-                    try:
-                        new_g = Galpon.objects.select_for_update().get(galpon_id=new_gid)
-                        new_g.galp_numero_aves = max(0, (new_g.galp_numero_aves or 0) - new_qty)
-                        new_g.save(update_fields=['galp_numero_aves'])
-                    except Galpon.DoesNotExist:
-                        pass
+                galpon_anterior = galpones_bloqueados.get(old_gid)
+                aves_disponibles_nuevas = galpon_nuevo.galp_numero_aves or 0
+                if new_qty > aves_disponibles_nuevas:
+                    raise ValidationError({'cantidad': 'La cantidad de bajas supera las aves disponibles en el galpón.'})
+                if galpon_anterior:
+                    galpon_anterior.galp_numero_aves = (galpon_anterior.galp_numero_aves or 0) + old_qty
+                    galpon_anterior.save(update_fields=['galp_numero_aves'])
+                galpon_nuevo.galp_numero_aves = aves_disponibles_nuevas - new_qty
+
+            serializer.save()
+            galpon_nuevo.save(update_fields=['galp_numero_aves'])
 
     def perform_destroy(self, instance):
         with transaction.atomic():
@@ -115,7 +135,7 @@ class MorbilidadAvesViewSet(viewsets.ModelViewSet):
     """
     queryset = MorbilidadAves.objects.select_related('galpon', 'usuario').all().order_by('-morb_fecha_reporte', '-morbilidad_id')
     serializer_class = MorbilidadAvesSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsInstructorOrReadOnly]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -145,7 +165,22 @@ class MorbilidadAvesViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
-        serializer.save(usuario=self.request.user)
+        instance = serializer.save(usuario=self.request.user)
+        num_galpon = obtener_numero_galpon(instance.galpon) if instance.galpon else 1
+        grado = (instance.morb_grado_afectacion or '').lower()
+        es_critica = 'crit' in grado or 'alto' in grado
+        notificar_evento(
+            actor=self.request.user,
+            titulo=f"{'Alerta sanitaria crítica' if es_critica else 'Morbilidad reportada'}: Galpón {num_galpon}",
+            mensaje=f"{instance.morb_cant_aves_afectadas} aves afectadas ({instance.morb_grado_afectacion}). Síntomas: {instance.morb_sintomas}.",
+            noti_tipo='Salud',
+            galpon=instance.galpon,
+            tipo_front='critical' if es_critica else 'warning',
+            prioridad='alta' if es_critica else 'media',
+            modulo='Sanidad',
+            subtipo='morbilidad_reportada',
+            relacionado_id=instance.morbilidad_id,
+        )
 
 
 class TratamientoAvesViewSet(viewsets.ModelViewSet):
@@ -157,7 +192,7 @@ class TratamientoAvesViewSet(viewsets.ModelViewSet):
     """
     queryset = TratamientoAves.objects.select_related('galpon', 'usuario', 'morbilidad').all().order_by('-trat_fecha_tratamiento', '-tratamiento_id')
     serializer_class = TratamientoAvesSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsInstructorOrReadOnly]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -181,7 +216,22 @@ class TratamientoAvesViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
-        serializer.save(usuario=self.request.user)
+        instance = serializer.save(usuario=self.request.user)
+        num_galpon = obtener_numero_galpon(instance.galpon) if instance.galpon else 1
+        grado = (instance.morb_grado_afectacion or '').lower()
+        es_critica = 'crit' in grado or 'alto' in grado
+        notificar_evento(
+            actor=self.request.user,
+            titulo=f"{'Alerta sanitaria crítica' if es_critica else 'Morbilidad reportada'}: Galpón {num_galpon}",
+            mensaje=f"{instance.morb_cant_aves_afectadas} aves afectadas ({instance.morb_grado_afectacion}). Síntomas: {instance.morb_sintomas}.",
+            noti_tipo='Salud',
+            galpon=instance.galpon,
+            tipo_front='critical' if es_critica else 'warning',
+            prioridad='alta' if es_critica else 'media',
+            modulo='Sanidad',
+            subtipo='morbilidad_reportada',
+            relacionado_id=instance.morbilidad_id,
+        )
 
     @action(detail=True, methods=['post'])
     def completar(self, request, pk=None):

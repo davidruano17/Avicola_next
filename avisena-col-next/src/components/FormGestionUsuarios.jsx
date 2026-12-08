@@ -34,7 +34,10 @@ export default function FormGestionUsuarios({
   }
 
   function guardarUsuarios(data) {
-    localStorage.setItem("usuarios", JSON.stringify(data));
+    const usuariosSinCredenciales = data.map((usuario) =>
+      Object.fromEntries(Object.entries(usuario).filter(([key]) => !['password', 'usu_password'].includes(key)))
+    );
+    localStorage.setItem("usuarios", JSON.stringify(usuariosSinCredenciales));
   }
 
   async function guardarUsuario() {
@@ -63,9 +66,15 @@ export default function FormGestionUsuarios({
 
     try {
       const res = await api.post('/usuarios/', usuario);
-      const usuarioFinal = res?.id
-        ? { ...res, estado: (res.estado || 'ACTIVO').toUpperCase() }
-        : { ...usuario, id: Date.now(), estado: 'ACTIVO' };
+      const usuarioId = res?.id || res?.usuario_id;
+      if (!usuarioId) {
+        throw new Error('El servidor no confirmó el registro del usuario.');
+      }
+      const usuarioFinal = { ...res };
+      delete usuarioFinal.password;
+      delete usuarioFinal.usu_password;
+      usuarioFinal.id = usuarioId;
+      usuarioFinal.estado = (usuarioFinal.estado || 'ACTIVO').toUpperCase();
       const nuevosUsuarios = [...usuarios, usuarioFinal];
       setUsuarios(nuevosUsuarios);
       setUsuariosFiltrados(nuevosUsuarios);

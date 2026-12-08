@@ -6,6 +6,12 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import FormLoteNuevo from '@/components/formlotenuevo';
 import api from '@/services/api';
 
+const normalizarHora = (hora) => {
+  const coincidencia = String(hora || '').trim().match(/^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/);
+  if (!coincidencia) return '';
+  return `${coincidencia[1].padStart(2, '0')}:${coincidencia[2]}`;
+};
+
 export default function AdminGalponesView() {
   const [showModal, setShowModal] = useState(false);
   const [editRegistro, setEditRegistro] = useState(null);
@@ -25,8 +31,12 @@ export default function AdminGalponesView() {
         const dataApi = await api.get('/galpones/');
         const lista = Array.isArray(dataApi) ? dataApi : (dataApi?.results || []);
         if (lista.length > 0) {
-          setRegistros(lista);
-          localStorage.setItem('historialgalpones', JSON.stringify(lista));
+          const listaNormalizada = lista.map((registro) => ({
+            ...registro,
+            hora: normalizarHora(registro.hora || registro.galp_hora_ingreso),
+          }));
+          setRegistros(listaNormalizada);
+          localStorage.setItem('historialgalpones', JSON.stringify(listaNormalizada));
           return;
         }
       } catch (err) {
@@ -46,7 +56,10 @@ export default function AdminGalponesView() {
         localStorage.removeItem('historialLotes');
       }
 
-      setRegistros(data);
+      setRegistros(data.map((registro) => ({
+        ...registro,
+        hora: normalizarHora(registro.hora || registro.galp_hora_ingreso),
+      })));
     }
     cargarGalpones();
   }, []);
@@ -80,6 +93,8 @@ export default function AdminGalponesView() {
         }
       } catch (e) {
         console.warn('No se pudo sincronizar edición en API:', e);
+        showNotification('No se pudo actualizar', e?.message || 'Revisa el galpón y vuelve a intentarlo.');
+        return;
       }
 
       const nuevosRegistros = registros.map((registro) =>
@@ -111,11 +126,11 @@ export default function AdminGalponesView() {
 
     try {
       const apiResp = await api.post('/galpones/', nuevoRegistro);
-      if (apiResp && apiResp.id) {
-        nuevoRegistro.id = apiResp.id;
-      }
+      if (!apiResp?.id) throw new Error('El servidor no confirmó el registro del galpón.');
+      nuevoRegistro.id = apiResp.id;
     } catch (e) {
-      console.warn('No se pudo guardar nuevo galpón en API:', e);
+      showNotification('No se pudo guardar', e?.message || 'El galpón ya existe o hay datos inválidos.');
+      return;
     }
 
     const nuevosRegistros = [nuevoRegistro, ...registros];
@@ -175,7 +190,7 @@ const eliminarRegistro = (registroId) => {
 
     const reportData = {
       fecha: formatDate(registro.fecha),
-      hora: registro.hora,
+      hora: normalizarHora(registro.hora || registro.galp_hora_ingreso),
       galpon: registro.galpon,
       pesoPromedio: registro.pesoPromedio,
       semanaDeVida: registro.semanadevida,
@@ -433,7 +448,7 @@ const eliminarRegistro = (registroId) => {
     const headers = ['Fecha de ingreso', 'Hora de ingreso', 'Lote', 'Peso promedio', 'Numero de aves', 'Semana de vida', 'Linea de aves', 'Responsable', 'Certificados', 'Observaciones'];
     const rows = registros.map((registro) => [
       formatDate(registro.fecha),
-      registro.hora,
+      normalizarHora(registro.hora || registro.galp_hora_ingreso),
       registro.galpon,
       registro.pesoPromedio || '',
       registro.numeroAves,
@@ -495,7 +510,7 @@ const eliminarRegistro = (registroId) => {
               className="flex items-center justify-center gap-2 rounded-lg h-14 px-8 min-w-[220px] bg-primary hover:bg-[#3dbd14] text-black text-sm font-black shadow-lg shadow-primary/20 active:scale-[0.98] transition-all border-none cursor-pointer"
             >
               <span className="material-icons">add_circle</span>
-              <span>Agregar nuevo galpon</span>
+              <span>Agregar nuevo galpón</span>
             </button>
           </section>
         </section>
@@ -504,6 +519,7 @@ const eliminarRegistro = (registroId) => {
         {showModal && (
           <FormLoteNuevo
             onSubmit={guardarRegistro}
+            galponesExistentes={registros}
             onClose={() => {
               setShowModal(false);
               setEditRegistro(null);
@@ -523,7 +539,7 @@ const eliminarRegistro = (registroId) => {
                 <section className="relative w-full max-w-md">
                   <input
                     type="text"
-                    placeholder="Filtrar por Galpon..."
+                    placeholder="Filtrar por galpón..."
                     value={buscar}
                     onChange={(e) => {
                       setBuscar(e.target.value);
@@ -550,7 +566,7 @@ const eliminarRegistro = (registroId) => {
                   <tr>
                     <th className="px-6 py-4">Fecha de ingreso</th>
                     <th className="px-6 py-4">Hora de ingreso</th>
-                    <th className="px-6 py-2">Galpon</th>
+                    <th className="px-6 py-2">Galpón</th>
                     <th className="px-6 py-2">Peso promedio</th>
                     <th className="px-6 py-2">Semana de vida</th>
                     <th className="px-6 py-4">Numero de aves</th>
@@ -572,7 +588,7 @@ const eliminarRegistro = (registroId) => {
                     currentItems.map((registro, index) => (
                       <tr key={index} className="hover:bg-primary/5 transition-colors">
                         <td className="px-6 py-4 font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap">{formatDate(registro.fecha)}</td>
-                        <td className="px-6 py-4 text-slate-800 dark:text-slate-200 whitespace-nowrap">{registro.hora}</td>
+                        <td className="px-6 py-4 text-slate-800 dark:text-slate-200 whitespace-nowrap">{normalizarHora(registro.hora || registro.galp_hora_ingreso) || '—'}</td>
                         <td className="px-6 py-4 text-slate-800 dark:text-slate-200 whitespace-nowrap">{registro.galpon}</td>
                         <td className="px-6 py-4 text-slate-800 dark:text-slate-200 whitespace-nowrap">{registro.pesoPromedio}</td>
                         <td className="px-6 py-4 text-slate-800 dark:text-slate-200 whitespace-nowrap">{registro.semanadevida}</td>
@@ -648,7 +664,7 @@ const eliminarRegistro = (registroId) => {
                         </div>
                         <div className="rounded-2xl bg-slate-50 dark:bg-zinc-950 p-3 border border-slate-200 dark:border-zinc-800">
                           <span className="block text-[10px] uppercase tracking-[.24em] text-slate-400">Hora</span>
-                          <p className="mt-2 font-semibold text-slate-900 dark:text-white">{detalleRegistro.hora}</p>
+                          <p className="mt-2 font-semibold text-slate-900 dark:text-white">{normalizarHora(detalleRegistro.hora || detalleRegistro.galp_hora_ingreso) || '—'}</p>
                         </div>
                         <div className="rounded-2xl bg-slate-50 dark:bg-zinc-950 p-3 border border-slate-200 dark:border-zinc-800">
                           <span className="block text-[10px] uppercase tracking-[.24em] text-slate-400">Galpón</span>

@@ -154,8 +154,7 @@ export default function Page() {
   const handleSave = async (e) => {
     e.preventDefault();
     const userId = localStorage.getItem('user_id') || 'admin';
-    let updatedProfile = { ...formData };
-
+    let updatedProfile;
     try {
       const meActualizado = await api.patch('/auth/me/', {
         nombre: formData.name,
@@ -163,17 +162,19 @@ export default function Page() {
         telefono: formData.tel,
         residencia: formData.residencia,
       });
-      if (meActualizado && (meActualizado.nombre || meActualizado.email)) {
-        updatedProfile = {
-          ...updatedProfile,
-          name: meActualizado.nombre || updatedProfile.name,
-          email: meActualizado.email || updatedProfile.email,
-          tel: meActualizado.telefono || updatedProfile.tel,
-          residencia: meActualizado.residencia || updatedProfile.residencia,
-        };
+      if (!meActualizado || !(meActualizado.nombre || meActualizado.email)) {
+        throw new Error('El servidor no confirmó los cambios del perfil.');
       }
+      updatedProfile = {
+        ...formData,
+        name: meActualizado.nombre || formData.name,
+        email: meActualizado.email || formData.email,
+        tel: meActualizado.telefono || formData.tel,
+        residencia: meActualizado.residencia || formData.residencia,
+      };
     } catch (err) {
-      console.warn('Fallo al actualizar perfil en API, guardando en respaldo local:', err);
+      alert(err?.message || 'No se pudo actualizar el perfil en el servidor.');
+      return;
     }
 
     setProfile(updatedProfile);
@@ -244,93 +245,16 @@ export default function Page() {
 
     setGuardandoPassword(true);
 
-    const userId = localStorage.getItem('user_id') || 'admin';
-    const token = localStorage.getItem('user_token');
-
-    // 1. Intentar actualizar en el backend Django si hay token y conexión
-    if (token && !token.startsWith('token-') && !token.startsWith('dummy-token')) {
-      try {
-        const res = await fetch('http://127.0.0.1:8000/api/auth/cambiar-contrasena/', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify({
-            password_actual: actual,
-            password_nueva: nueva
-          })
-        });
-
-        if (res.ok) {
-          localStorage.setItem(`user_password_${userId}`, nueva);
-          const usuariosGuardadosTemp = JSON.parse(localStorage.getItem('usuarios')) || [];
-          const uIdx = usuariosGuardadosTemp.findIndex(
-            (u) =>
-              (u.email && u.email.trim().toLowerCase() === (profile.email || '').trim().toLowerCase()) ||
-              String(u.id) === String(userId)
-          );
-          if (uIdx !== -1) {
-            usuariosGuardadosTemp[uIdx].password = nueva;
-            localStorage.setItem('usuarios', JSON.stringify(usuariosGuardadosTemp));
-          }
-          notificarExpiracionSesion();
-          return;
-        } else {
-          const errData = await res.json().catch(() => null);
-          const msg = errData?.error || 'La contraseña actual no es correcta.';
-          setPasswordError(msg);
-          setGuardandoPassword(false);
-          return;
-        }
-      } catch (err) {
-        // Backend no disponible, proceder con validación en almacenamiento local
-      }
+    try {
+      await api.post('/auth/cambiar-contrasena/', {
+        password_actual: actual,
+        password_nueva: nueva,
+      });
+      notificarExpiracionSesion();
+    } catch (err) {
+      setPasswordError(err?.message || 'No se pudo actualizar la contraseña en el servidor.');
+      setGuardandoPassword(false);
     }
-
-    // 2. Validación y actualización local en localStorage
-    const usuariosGuardados = JSON.parse(localStorage.getItem('usuarios')) || [];
-    const usuarioIdx = usuariosGuardados.findIndex(
-      (u) =>
-        (u.email && u.email.trim().toLowerCase() === (profile.email || '').trim().toLowerCase()) ||
-        String(u.id) === String(userId)
-    );
-
-    const customPassword = localStorage.getItem(`user_password_${userId}`);
-    let contrasenaEsperada = customPassword;
-
-    if (!contrasenaEsperada && usuarioIdx !== -1 && usuariosGuardados[usuarioIdx].password) {
-      contrasenaEsperada = usuariosGuardados[usuarioIdx].password;
-    }
-
-    if (!contrasenaEsperada) {
-      const defaults = {
-        admin: ['admin', 'admin123', '123456'],
-        aprendiz: ['aprendiz', 'aprendiz123', '123456'],
-        investigador: ['investigador', 'investigador123', '123456']
-      };
-      const validDefaults = defaults[userId] || [userId, '123456'];
-      if (!validDefaults.includes(actual)) {
-        setPasswordError('La contraseña actual es incorrecta. Por favor verifíquela.');
-        setGuardandoPassword(false);
-        return;
-      }
-    } else {
-      if (contrasenaEsperada !== actual) {
-        setPasswordError('La contraseña actual es incorrecta. Por favor verifíquela.');
-        setGuardandoPassword(false);
-        return;
-      }
-    }
-
-    // Guardar nueva contraseña en localStorage
-    localStorage.setItem(`user_password_${userId}`, nueva);
-    if (usuarioIdx !== -1) {
-      usuariosGuardados[usuarioIdx].password = nueva;
-      localStorage.setItem('usuarios', JSON.stringify(usuariosGuardados));
-    }
-
-    notificarExpiracionSesion();
   };
 
   return (

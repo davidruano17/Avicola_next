@@ -6,9 +6,7 @@ const ModalHistorial = ({
   isOpen,
   onClose,
   historial = [],
-  onExport,
   onDeleteItem,
-  onClear,
   onEditItem,
 }) => {
   if (!isOpen) return null;
@@ -28,34 +26,13 @@ const ModalHistorial = ({
           <h3 className="text-lg font-bold text-[#0c2317] dark:text-white">
             Historial Completo
           </h3>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => onExport && onExport()}
-              className="text-sm font-bold text-[#0c2317] bg-[#f1fdf7] dark:bg-emerald-950/10 px-3 py-2 rounded-lg hover:bg-[#e6fbef] transition-colors cursor-pointer border-none"
-            >
-              Exportar
-            </button>
-            <button
-              onClick={() => {
-                if (
-                  onClear &&
-                  window.confirm(
-                    "¿Borrar todo el historial? Esta acción no se puede deshacer.",
-                  )
-                )
-                  onClear();
-              }}
-              className="text-sm font-bold text-white bg-red-500 px-3 py-2 rounded-lg hover:bg-red-600 transition-colors cursor-pointer border-none"
-            >
-              Borrar Todo
-            </button>
-            <button
-              onClick={onClose}
-              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors p-1 flex cursor-pointer bg-transparent border-none"
-            >
-              <span className="material-symbols-outlined">close</span>
-            </button>
-          </div>
+          <button
+            onClick={onClose}
+            aria-label="Cerrar historial"
+            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors p-1 flex cursor-pointer bg-transparent border-none"
+          >
+            <span className="material-symbols-outlined">close</span>
+          </button>
         </header>
 
         <section className="overflow-x-auto max-h-[70vh] overflow-y-auto">

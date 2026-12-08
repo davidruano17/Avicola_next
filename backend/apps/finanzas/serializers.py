@@ -40,6 +40,8 @@ class FinanzasUdAvicolaSerializer(serializers.ModelSerializer):
     galpon = serializers.SerializerMethodField(read_only=True)
     galpon_id = serializers.IntegerField(source='galpon.galpon_id', read_only=True)
     usuario_nombre = serializers.ReadOnlyField(source='usuario.usu_nombre_completo')
+    produccion_id = serializers.SerializerMethodField(read_only=True)
+    clasificacion_id = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = FinanzasUdAvicola
@@ -68,6 +70,8 @@ class FinanzasUdAvicolaSerializer(serializers.ModelSerializer):
             'desgloseInventario',
             'galpon',
             'galpon_id',
+            'produccion_id',
+            'clasificacion_id',
             'usuario',
             'usuario_nombre',
         ]
@@ -78,10 +82,17 @@ class FinanzasUdAvicolaSerializer(serializers.ModelSerializer):
         if not text or not text.startswith('[META:'):
             return meta, text or ""
         try:
-            fin = text.find(']')
+            # El nuevo delimitador ]:: evita confundir corchetes del detalle/JSON
+            # con el cierre del metadata. El fallback permite leer registros antiguos.
+            delimitador_nuevo = ']::'
+            fin = text.rfind(delimitador_nuevo)
+            largo_delimitador = len(delimitador_nuevo)
+            if fin == -1:
+                fin = text.rfind('] ')
+                largo_delimitador = 2
             if fin != -1:
                 header = text[6:fin]
-                clean = text[fin + 1:].strip()
+                clean = text[fin + largo_delimitador:].strip()
                 for part in header.split(';'):
                     if '=' in part:
                         k, v = part.split('=', 1)
@@ -128,7 +139,17 @@ class FinanzasUdAvicolaSerializer(serializers.ModelSerializer):
             return "Galpón 1"
         return f"Galpón {obtener_numero_galpon(obj.galpon)}"
 
+    def get_produccion_id(self, obj):
+        rel = getattr(obj, 'relacion_produccion', None)
+        return rel.produccion_id if rel else None
+
+    def get_clasificacion_id(self, obj):
+        rel = getattr(obj, 'relacion_produccion', None)
+        return rel.clasificacion_id if rel else None
+
     def to_internal_value(self, data):
+        if self.instance and self.instance.fnzs_estado_operacion == FinanzasUdAvicola.EstadoOperacion.CANCELADO:
+            raise serializers.ValidationError({'detail': 'No se puede modificar una operación financiera anulada.'})
         data = data.copy() if hasattr(data, 'copy') else dict(data)
 
         # Mapeos directos
@@ -175,29 +196,46 @@ class FinanzasUdAvicolaSerializer(serializers.ModelSerializer):
 
         # Resolver Galpón
         raw_galpon = data.get('galpon') or data.get('galpon_id')
-        galpon_obj = resolver_galpon(raw_galpon)
+        galpon_obj = (
+            self.instance.galpon
+            if self.instance and not raw_galpon
+            else resolver_galpon(raw_galpon)
+        )
 
         # Empacar metadatos en fnzs_concepto_operacion
-        concepto_base = str(data.get('concepto') or data.get('fnzs_concepto_operacion') or 'Operación Avícola').strip()
+        concepto_base = str(data.get('concepto') or data.get('fnzs_concepto_operacion') or 'Operación Avícola').strip()[:255]
         detalle = str(data.get('detalle') or data.get('detalleVeterinario') or '').strip()
         desglose = data.get('desgloseInventario')
 
+        # La categoría ya tiene columna propia. Reservar el espacio de concepto
+        # primero; incluir desglose/detalle solo si el campo VARCHAR(255) lo permite.
         meta_parts = []
-        if front_cat:
-            meta_parts.append(f"Cat={front_cat}")
-        if detalle:
-            meta_parts.append(f"Detalle={detalle}")
         if desglose and isinstance(desglose, list):
             try:
-                meta_parts.append(f"Desglose={json.dumps(desglose)}")
+                meta_parts.append(f"Desglose={json.dumps(desglose, separators=(',', ':'), ensure_ascii=False)}")
             except Exception:
                 pass
 
+        max_metadata_length = max(0, 255 - len(concepto_base) - len('[META:]::'))
+        desglose_part = meta_parts[0] if meta_parts else ''
+        if desglose_part and len(desglose_part) <= max_metadata_length:
+            meta_parts = [desglose_part]
+            if detalle:
+                detalle_prefix = 'Detalle='
+                separator_length = 1 if meta_parts else 0
+                detalle_max = max_metadata_length - len(desglose_part) - separator_length - len(detalle_prefix)
+                if detalle_max > 0:
+                    meta_parts.insert(0, f"{detalle_prefix}{detalle[:detalle_max]}")
+        elif detalle:
+            detalle_prefix = 'Detalle='
+            detalle_max = max_metadata_length - len(detalle_prefix)
+            meta_parts = [f"{detalle_prefix}{detalle[:detalle_max]}"] if detalle_max > 0 else []
+
         if meta_parts:
-            header = f"[META:{';'.join(meta_parts)}]"
-            data['fnzs_concepto_operacion'] = f"{header} {concepto_base}".strip()[:255]
+            header = f"[META:{';'.join(meta_parts)}]::"
+            data['fnzs_concepto_operacion'] = f"{header}{concepto_base}"
         else:
-            data['fnzs_concepto_operacion'] = concepto_base[:255]
+            data['fnzs_concepto_operacion'] = concepto_base
 
         ret = super().to_internal_value(data)
         if galpon_obj:

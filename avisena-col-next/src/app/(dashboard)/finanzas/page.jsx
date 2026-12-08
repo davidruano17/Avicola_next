@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import api from "@/services/api";
+import ConfirmDeleteModal from "@/components/ConfirmDeleteModal";
 
 // Precios estándar por panal según clasificación
 const PRECIOS_POR_DEFECTO = {
@@ -59,11 +60,10 @@ const estadoInicialFormulario = {
   cantidadInsumo: "",
   precioUnitarioInsumo: "",
   detalleVeterinario: "",
-  asociarGastoInmediato: false,
-  conceptoGastoAsociado: "",
-  montoGastoAsociado: "",
   esMultiClasificada: false,
-  desgloseInventario: []
+  desgloseInventario: [],
+  produccion_id: "",
+  clasificacion_id: "",
 };
 
 // Función auxiliar para normalizar texto (quita tildes y convierte a minúsculas)
@@ -87,83 +87,52 @@ export default function FinanzasAvicolas() {
 
   const [transacciones, setTransacciones] = useState([]);
   const [galponesDisponibles, setGalponesDisponibles] = useState([]);
+  const [produccionesOrigen, setProduccionesOrigen] = useState([]);
   const [nuevaTransaccion, setNuevaTransaccion] = useState(estadoInicialFormulario);
+  const [transaccionEnEdicion, setTransaccionEnEdicion] = useState(null);
   const [cargado, setCargado] = useState(false);
+  const [clasificacionEnviada, setClasificacionEnviada] = useState(false);
+  const [alertaMontoCero, setAlertaMontoCero] = useState(false);
+  const [alertaClasificacionRegistrada, setAlertaClasificacionRegistrada] = useState(false);
+  const [transaccionPorEliminar, setTransaccionPorEliminar] = useState(null);
+  const [eliminandoTransaccion, setEliminandoTransaccion] = useState(false);
 
-  // 1. CARGAR REGISTROS DESDE API CON RESPALDO LOCAL
+  // 1. CARGAR REGISTROS DESDE DJANGO
   useEffect(() => {
     if (typeof window === "undefined") return;
     async function cargarTransacciones() {
       try {
-        await api.sincronizarPendientes().catch(() => {});
-        const [res, galpRes] = await Promise.all([
-          api.get('/finanzas/').catch(() => null),
-          api.get('/galpones/').catch(() => null),
+        const [res, galpRes, prodRes] = await Promise.all([
+          api.get('/finanzas/'),
+          api.get('/galpones/'),
+          api.get('/produccion/').catch(() => []),
         ]);
+        const pLista = Array.isArray(prodRes) ? prodRes : (prodRes?.results || []);
+        setProduccionesOrigen(pLista);
         const gLista = Array.isArray(galpRes) ? galpRes : (galpRes?.results || []);
-        if (gLista.length > 0) {
-          setGalponesDisponibles(gLista);
-          localStorage.setItem("historialgalpones", JSON.stringify(gLista));
-        } else {
-          try {
-            const gLocal = JSON.parse(localStorage.getItem("historialgalpones") || "[]");
-            if (Array.isArray(gLocal)) setGalponesDisponibles(gLocal);
-          } catch {}
-        }
+        const gOpciones = gLista
+          .map((registro, index) => {
+            const rawValue = registro?.value ?? registro?.galpon ?? registro?.lote ?? registro?.numeroGalpon ?? registro?.id ?? index;
+            const value = String(rawValue ?? '').trim();
+            if (!value) return null;
+            return {
+              key: `galpon-${registro?.galpon_id ?? registro?.id ?? index}-${value}`,
+              value,
+              label: normalizarNombreGalpon(value),
+            };
+          })
+          .filter(Boolean);
+        setGalponesDisponibles(gOpciones);
         const lista = Array.isArray(res) ? res : (res?.results || []);
-        if (lista.length > 0) {
-          setTransacciones(lista);
-          localStorage.setItem("avisena_transacciones", JSON.stringify(lista));
-        } else {
-          const datosGuardados = localStorage.getItem("avisena_transacciones");
-          if (datosGuardados) setTransacciones(JSON.parse(datosGuardados));
-        }
-      } catch (e) {
-        const datosGuardados = localStorage.getItem("avisena_transacciones");
-        if (datosGuardados) setTransacciones(JSON.parse(datosGuardados));
+        setTransacciones(lista);
+      } catch {
+        setTransacciones([]);
+        setGalponesDisponibles([]);
       } finally {
         setCargado(true);
       }
     }
     cargarTransacciones();
-  }, []);
-
-  // 2. GUARDAR REGISTROS EN LOCALSTORAGE
-  useEffect(() => {
-    if (typeof window === "undefined" || !cargado) return;
-    localStorage.setItem("avisena_transacciones", JSON.stringify(transacciones));
-  }, [transacciones, cargado]);
-
-  // 3. CARGAR GALPONES Y LOTES REGISTRADOS
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const opcionesPredeterminadas = ["Galpón 1", "Galpón 2"].map(nombre => ({
-      value: nombre,
-      label: nombre
-    }));
-
-    try {
-      const datosGuardados = localStorage.getItem("historialgalpones")
-        || localStorage.getItem("historialLotes");
-      const registros = datosGuardados ? JSON.parse(datosGuardados) : [];
-      if (!Array.isArray(registros)) {
-        throw new Error("El historial de galpones no tiene un formato válido.");
-      }
-
-      const opcionesRegistradas = Array.from(new Map(
-        registros
-          .map(registro => normalizarNombreGalpon(registro?.galpon || registro?.lote))
-          .filter(Boolean)
-          .map(nombre => [normalizarTexto(nombre), { value: nombre, label: nombre }])
-      ).values()).sort((a, b) =>
-        a.label.localeCompare(b.label, "es", { numeric: true, sensitivity: "base" })
-      );
-      setGalponesDisponibles(opcionesRegistradas.length ? opcionesRegistradas : opcionesPredeterminadas);
-    } catch (error) {
-      console.error("No se pudieron cargar los galpones registrados.", error);
-      setGalponesDisponibles(opcionesPredeterminadas);
-    }
-
   }, []);
 
   // 4. CAPTURAR E IMPORTAR DATOS DE CLASIFICACIÓN CON PRECIOS
@@ -239,7 +208,9 @@ export default function FinanzasAvicolas() {
           monto: montoTotalAcumulado,
           detalleVeterinario: `Lote: ${registroClasif.lote || 'N/A'} | ${desgloseDetalles.join(" | ") || "Venta Multi-Clasificada"}`,
           esMultiClasificada: true,
-          desgloseInventario: desgloseInventarioLote
+          desgloseInventario: desgloseInventarioLote,
+          produccion_id: registroClasif.produccion || registroClasif.produccion_id || "",
+          clasificacion_id: registroClasif.clasificacion_id || "",
         });
 
         setIsModalOpen(true);
@@ -357,24 +328,113 @@ export default function FinanzasAvicolas() {
     });
   };
 
-  const manejarToggleGastoAsociado = (checked) => {
-    setNuevaTransaccion(prev => {
-      const actualizacion = { ...prev, asociarGastoInmediato: checked };
-      if (checked) {
-        const ventaMonto = parseFloat(prev.monto) || 0;
-        actualizacion.conceptoGastoAsociado = `Comisiones/Empaque - ${prev.concepto || "Venta de Huevos"}`;
-        actualizacion.montoGastoAsociado = Math.round(ventaMonto * 0.10);
-      } else {
-        actualizacion.conceptoGastoAsociado = "";
-        actualizacion.montoGastoAsociado = "";
-      }
-      return actualizacion;
+
+  const abrirEdicionTransaccion = (transaccion) => {
+    const id = Number(transaccion?.id || transaccion?.finanzas_ud_avicola_id);
+    if (!Number.isInteger(id) || id <= 0) {
+      alert('Esta transacción no tiene un identificador válido para editarse.');
+      return;
+    }
+
+    const desglose = Array.isArray(transaccion.desgloseInventario)
+      ? transaccion.desgloseInventario
+      : [];
+    setTransaccionEnEdicion({ ...transaccion, id });
+    setNuevaTransaccion({
+      ...estadoInicialFormulario,
+      fecha: transaccion.fecha || obtenerFechaHoyStr(),
+      concepto: transaccion.concepto || '',
+      tipo: transaccion.tipo || 'Gasto',
+      categoria: transaccion.categoria || 'Alimentos',
+      galpon: transaccion.galpon || '',
+      monto: String(transaccion.monto ?? ''),
+      estado: transaccion.estado || 'Completado',
+      tipoHuevos: transaccion.tipoHuevos || 'Mixto',
+      panalesVendidos: String(transaccion.panalesVendidos ?? ''),
+      precioPorPanal: String(transaccion.precioPorPanal ?? ''),
+      detalleVeterinario: transaccion.detalle || '',
+      esMultiClasificada: desglose.length > 0,
+      desgloseInventario: desglose,
+      produccion_id: transaccion.produccion_id ? String(transaccion.produccion_id) : '',
+      clasificacion_id: transaccion.clasificacion_id ? String(transaccion.clasificacion_id) : '',
     });
+    setIsModalOpen(true);
+  };
+
+  const eliminarTransaccion = async (transaccion) => {
+    const id = Number(transaccion?.id || transaccion?.finanzas_ud_avicola_id);
+    if (!Number.isInteger(id) || id <= 0) {
+      alert('Esta transacción no tiene un identificador válido para eliminarse.');
+      return;
+    }
+    setTransaccionPorEliminar(transaccion);
+  };
+
+  const confirmarEliminarTransaccion = async () => {
+    if (!transaccionPorEliminar || eliminandoTransaccion) return;
+    const id = Number(transaccionPorEliminar.id || transaccionPorEliminar.finanzas_ud_avicola_id);
+    setEliminandoTransaccion(true);
+    try {
+      await api.delete(`/finanzas/${id}/`);
+      setTransacciones((prev) => prev.filter((item) => Number(item.id || item.finanzas_ud_avicola_id) !== id));
+      setPaginaActual(1);
+      window.dispatchEvent(new Event('avisena:notifications-updated'));
+      setTransaccionPorEliminar(null);
+    } catch (err) {
+      alert(err?.message || 'No se pudo eliminar la transacción financiera.');
+    } finally {
+      setEliminandoTransaccion(false);
+    }
   };
 
   const manejarGuardarRegistro = async (e) => {
     e.preventDefault();
-    if (!nuevaTransaccion.concepto || !nuevaTransaccion.monto) return;
+
+    const produccionIdOrigen = Number(nuevaTransaccion.produccion_id);
+    const clasificacionIdOrigen = Number(nuevaTransaccion.clasificacion_id);
+    const produccionOrigenSeleccionada = produccionesOrigen.find((produccion) =>
+      Number(produccion.id || produccion.produccion_id) === produccionIdOrigen
+    );
+    let transaccionesActuales = transacciones;
+
+    if ((produccionIdOrigen > 0 || clasificacionIdOrigen > 0) && !transaccionEnEdicion) {
+      try {
+        const respuestaFinanzas = await api.get('/finanzas/');
+        transaccionesActuales = Array.isArray(respuestaFinanzas)
+          ? respuestaFinanzas
+          : (respuestaFinanzas?.results || []);
+        setTransacciones(transaccionesActuales);
+      } catch (err) {
+        alert(err?.message || 'No fue posible verificar si esta clasificación ya tiene un ingreso en Finanzas.');
+        return;
+      }
+    }
+
+    const yaExisteIngresoClasificacion = nuevaTransaccion.tipo === 'Ingreso' && transaccionesActuales.some((transaccion) => {
+      if (transaccionEnEdicion && Number(transaccion.id || transaccion.finanzas_ud_avicola_id) === Number(transaccionEnEdicion.id)) {
+        return false;
+      }
+      if (transaccion.tipo !== 'Ingreso' || transaccion.estado === 'Cancelado') return false;
+      return (clasificacionIdOrigen > 0 && Number(transaccion.clasificacion_id) === clasificacionIdOrigen)
+        || (produccionIdOrigen > 0 && Number(transaccion.produccion_id) === produccionIdOrigen && Boolean(transaccion.clasificacion_id));
+    });
+
+    if (yaExisteIngresoClasificacion || (
+      nuevaTransaccion.tipo === 'Ingreso'
+      && !transaccionEnEdicion
+      && produccionOrigenSeleccionada?.clasificado
+      && !(clasificacionIdOrigen > 0)
+    )) {
+      setAlertaClasificacionRegistrada(true);
+      return;
+    }
+
+    const montoARegistrar = Number(nuevaTransaccion.monto);
+    if (!Number.isFinite(montoARegistrar) || montoARegistrar <= 0) {
+      setAlertaMontoCero(true);
+      return;
+    }
+    if (!nuevaTransaccion.concepto) return;
 
     const coloresCategorias = {
       "Alimentos": "bg-emerald-100 text-emerald-800",
@@ -406,48 +466,46 @@ export default function FinanzasAvicolas() {
       precioPorPanal: nuevaTransaccion.tipo === "Ingreso" ? (parseFloat(nuevaTransaccion.precioPorPanal) || PRECIOS_POR_DEFECTO[nuevaTransaccion.tipoHuevos] || 12000) : undefined,
       catStyle: coloresCategorias[nuevaTransaccion.categoria] || "bg-slate-100 text-slate-800",
       estStyle: coloresEstados[nuevaTransaccion.estado],
-      desgloseInventario: nuevaTransaccion.esMultiClasificada ? nuevaTransaccion.desgloseInventario : null
+      desgloseInventario: nuevaTransaccion.esMultiClasificada ? nuevaTransaccion.desgloseInventario : null,
+      produccion_id: nuevaTransaccion.produccion_id ? Number(nuevaTransaccion.produccion_id) : null,
+      clasificacion_id: nuevaTransaccion.clasificacion_id ? Number(nuevaTransaccion.clasificacion_id) : null,
     };
+
+    if (transaccionEnEdicion) {
+      try {
+        const actualizado = await api.put(`/finanzas/${transaccionEnEdicion.id}/`, principalItem);
+        if (!actualizado?.id) throw new Error('El servidor no confirmó la actualización financiera.');
+        principalItem = { ...principalItem, ...actualizado };
+        setTransacciones((prev) => prev.map((item) =>
+          Number(item.id || item.finanzas_ud_avicola_id) === transaccionEnEdicion.id
+            ? principalItem
+            : item
+        ));
+        window.dispatchEvent(new Event('avisena:notifications-updated'));
+      } catch (err) {
+        alert(err?.message || 'No se pudo actualizar la transacción financiera.');
+        return;
+      }
+
+      setTransaccionEnEdicion(null);
+      setIsModalOpen(false);
+      setNuevaTransaccion({ ...estadoInicialFormulario, galpon: galponesDisponibles[0]?.value || '' });
+      return;
+    }
 
     try {
       const creado = await api.post('/finanzas/', principalItem);
-      if (creado && creado.id) {
-        principalItem = { ...principalItem, ...creado };
-      }
+      if (!creado?.id) throw new Error('El servidor no confirmó la transacción financiera.');
+      principalItem = { ...principalItem, ...creado };
+      window.dispatchEvent(new Event('avisena:notifications-updated'));
     } catch (err) {
-      console.warn("Fallo al guardar finanzas en API:", err);
+      alert(err?.message || 'No se pudo guardar la transacción en el servidor.');
+      return;
     }
 
     nuevosRegistros.push(principalItem);
 
-    if (nuevaTransaccion.tipo === "Ingreso" && nuevaTransaccion.asociarGastoInmediato) {
-      const montoGasto = parseFloat(nuevaTransaccion.montoGastoAsociado) || 0;
-      if (montoGasto > 0) {
-        let itemGasto = {
-          id: Date.now() + 1,
-          fecha: nuevaTransaccion.fecha || obtenerFechaHoyStr(),
-          galpon: nuevaTransaccion.galpon,
-          concepto: nuevaTransaccion.conceptoGastoAsociado || `Comisiones/Empaque - ${nuevaTransaccion.concepto}`,
-          categoria: "Alimentos",
-          tipo: "Gasto",
-          monto: Math.round(montoGasto),
-          estado: "Completado",
-          detalle: `Gasto operativo asociado a venta de huevos (10% costo estimado)`,
-          catStyle: coloresCategorias["Alimentos"],
-          estStyle: coloresEstados["Completado"]
-        };
-        try {
-          const creadoGasto = await api.post('/finanzas/', itemGasto);
-          if (creadoGasto && creadoGasto.id) {
-            itemGasto = { ...itemGasto, ...creadoGasto };
-          }
-        } catch (err) {
-          console.warn("Fallo al guardar gasto asociado en API:", err);
-        }
-        nuevosRegistros.push(itemGasto);
-      }
-    }
-
+    const guardarDesdeClasificacion = Boolean(nuevaTransaccion.clasificacion_id) && nuevaTransaccion.tipo === "Ingreso";
     setTransacciones(prev => [...nuevosRegistros, ...prev]);
     setIsModalOpen(false);
     setPaginaActual(1);
@@ -455,6 +513,7 @@ export default function FinanzasAvicolas() {
       ...estadoInicialFormulario,
       galpon: galponesDisponibles[0]?.value || ""
     });
+    if (guardarDesdeClasificacion) setClasificacionEnviada(true);
   };
 
   const calcularMetricasPorClasificacion = (tipo) => {
@@ -500,7 +559,11 @@ export default function FinanzasAvicolas() {
             <p className="text-sm text-slate-500">Monitorea ingresos de ventas y costos de producción por lotes de aves.</p>
           </header>
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={() => {
+              setTransaccionEnEdicion(null);
+              setNuevaTransaccion({ ...estadoInicialFormulario, galpon: galponesDisponibles[0]?.value || '' });
+              setIsModalOpen(true);
+            }}
             className="px-4 py-2 bg-[#39A900] hover:bg-[#329300] text-white font-bold text-sm rounded-xl shadow-sm transition-colors cursor-pointer"
           >
             + Registrar Operación
@@ -708,6 +771,7 @@ export default function FinanzasAvicolas() {
                   <th className="px-6 py-4">Categoría</th>
                   <th className="px-6 py-4 text-right">Monto</th>
                   <th className="px-6 py-4 text-center">Estado</th>
+                  <th className="px-6 py-4 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -720,6 +784,11 @@ export default function FinanzasAvicolas() {
                     <td className="px-6 py-4 text-slate-600">
                       <span className="font-bold text-slate-900 block">{t.concepto}</span>
                       <span className="text-xs text-slate-400 font-medium block">{t.detalle}</span>
+                      {t.produccion_id && (
+                        <span className="inline-block mt-1 px-2 py-0.5 text-[10px] font-bold rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Trazabilidad: Prod #{t.produccion_id}
+                        </span>
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       <span className={`px-2.5 py-1 text-[10px] font-extrabold rounded-md ${t.catStyle}`}>{t.categoria}</span>
@@ -730,11 +799,33 @@ export default function FinanzasAvicolas() {
                     <td className="px-6 py-4 text-center">
                       <span className={`px-2.5 py-1 text-[10px] font-bold rounded-md ${t.estStyle}`}>{t.estado}</span>
                     </td>
+                    <td className="px-6 py-4">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => abrirEdicionTransaccion(t)}
+                          title="Editar transacción"
+                          aria-label="Editar transacción"
+                          className="flex h-10 w-10 items-center justify-center rounded-xl border-0 bg-blue-50 text-blue-600 transition-colors hover:bg-blue-100 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined">edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => eliminarTransaccion(t)}
+                          title="Eliminar transacción"
+                          aria-label="Eliminar transacción"
+                          className="flex h-10 w-10 items-center justify-center rounded-xl border-0 bg-red-50 text-red-600 transition-colors hover:bg-red-100 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined">delete</span>
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
                 {registrosPaginados.length === 0 && (
                   <tr>
-                    <td colSpan="5" className="text-center py-12 text-slate-400 font-medium bg-slate-50/20">
+                    <td colSpan="6" className="text-center py-12 text-slate-400 font-medium bg-slate-50/20">
                       No hay registros financieros que coincidan con la búsqueda.
                     </td>
                   </tr>
@@ -758,11 +849,12 @@ export default function FinanzasAvicolas() {
         <dialog open className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50 w-full h-full border-none">
           <article className="bg-white rounded-2xl border border-slate-100 shadow-xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
             <span className="p-5 border-b border-slate-100 flex justify-between items-center bg-[#f8fafc] block">
-              <h3 className="text-base font-bold text-slate-900">Registrar Operación</h3>
+              <h3 className="text-base font-bold text-slate-900">{transaccionEnEdicion ? 'Editar Operación' : 'Registrar Operación'}</h3>
               <button
                 type="button"
                 onClick={() => {
                   setIsModalOpen(false);
+                  setTransaccionEnEdicion(null);
                   setNuevaTransaccion({
                     ...estadoInicialFormulario,
                     galpon: galponesDisponibles[0]?.value || ""
@@ -786,7 +878,7 @@ export default function FinanzasAvicolas() {
                 />
               </span>
 
-              <span className="grid grid-cols-2 gap-4 block">
+              <span className={`grid ${nuevaTransaccion.tipo === "Ingreso" ? "grid-cols-2" : "grid-cols-1"} gap-4 block`}>
                 <span className="block">
                   <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tipo</label>
                   <select
@@ -805,7 +897,6 @@ export default function FinanzasAvicolas() {
                         precioUnitarioInsumo: "",
                         esMultiClasificada: false,
                         desgloseInventario: [],
-                        asociarGastoInmediato: false
                       }));
                     }}
                   >
@@ -813,6 +904,7 @@ export default function FinanzasAvicolas() {
                     <option value="Ingreso">Ingreso (Venta)</option>
                   </select>
                 </span>
+                {nuevaTransaccion.tipo === "Ingreso" && (
                 <span className="block">
                   <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Galpón Relacionado</label>
                   <select
@@ -823,17 +915,18 @@ export default function FinanzasAvicolas() {
                   >
                     <option value="">Seleccione un galpón o lote</option>
                     {galponesDisponibles.map(galpon => (
-                      <option key={galpon.value} value={galpon.value}>
+                      <option key={galpon.key || galpon.value} value={galpon.value}>
                         {galpon.label}
                       </option>
                     ))}
                     {nuevaTransaccion.galpon && !galponesDisponibles.some(
                       galpon => galpon.value === nuevaTransaccion.galpon
                     ) && (
-                      <option value={nuevaTransaccion.galpon}>{nuevaTransaccion.galpon}</option>
+                      <option key={`galpon-custom-${nuevaTransaccion.galpon}`} value={nuevaTransaccion.galpon}>{nuevaTransaccion.galpon}</option>
                     )}
                   </select>
                 </span>
+                )}
               </span>
 
               {nuevaTransaccion.tipo === "Gasto" && (
@@ -861,13 +954,7 @@ export default function FinanzasAvicolas() {
                   value={nuevaTransaccion.concepto}
                   onChange={e => {
                     const val = e.target.value;
-                    setNuevaTransaccion(prev => {
-                      const upd = { ...prev, concepto: val };
-                      if (upd.asociarGastoInmediato) {
-                        upd.conceptoGastoAsociado = `Comisiones/Empaque - ${val}`;
-                      }
-                      return upd;
-                    });
+                    setNuevaTransaccion(prev => ({ ...prev, concepto: val }));
                   }}
                 />
               </span>
@@ -875,6 +962,30 @@ export default function FinanzasAvicolas() {
               {nuevaTransaccion.tipo === "Ingreso" && (
                 <fieldset className="border border-blue-100 bg-blue-50/30 p-4 rounded-2xl space-y-3">
                   <legend className="text-xs font-bold text-blue-600 px-2 uppercase tracking-wider">Detalles de Venta (Ingresos)</legend>
+
+                  {produccionesOrigen.length > 0 && (
+                    <span className="block">
+                      <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Producción de Origen (Opcional - Trazabilidad)
+                      </label>
+                      <select
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-700"
+                        value={nuevaTransaccion.produccion_id || ''}
+                        onChange={(e) => setNuevaTransaccion((prev) => ({
+                          ...prev,
+                          produccion_id: e.target.value,
+                          clasificacion_id: '',
+                        }))}
+                      >
+                        <option value="">Sin vincular a producción específica</option>
+                        {produccionesOrigen.map((p) => (
+                          <option key={p.id} value={String(p.id)}>
+                            Prod #{p.id} · {p.fecha} · {p.galpon} ({p.huevosBuenos} huevos buenos)
+                          </option>
+                        ))}
+                      </select>
+                    </span>
+                  )}
 
                   {nuevaTransaccion.esMultiClasificada ? (
                     <span className="space-y-3 block">
@@ -953,40 +1064,6 @@ export default function FinanzasAvicolas() {
                     </span>
                   )}
 
-                  <span className="pt-2 flex flex-col gap-2 block">
-                    <label className="flex items-center gap-2 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={nuevaTransaccion.asociarGastoInmediato}
-                        onChange={e => manejarToggleGastoAsociado(e.target.checked)}
-                        className="rounded border-slate-300 text-[#39A900] focus:ring-[#39A900]/20"
-                      />
-                      <span className="text-xs font-medium text-slate-600">¿Registrar Gasto de Venta Asociado (10% aprox.)?</span>
-                    </label>
-
-                    {nuevaTransaccion.asociarGastoInmediato && (
-                      <span className="p-3 bg-white border border-amber-200 rounded-xl space-y-2 block">
-                        <span className="block">
-                          <label className="block text-[9px] font-bold text-amber-600 uppercase">Concepto de Gasto Asociado</label>
-                          <input
-                            type="text"
-                            className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs text-slate-700"
-                            value={nuevaTransaccion.conceptoGastoAsociado}
-                            onChange={e => setNuevaTransaccion({ ...nuevaTransaccion, conceptoGastoAsociado: e.target.value })}
-                          />
-                        </span>
-                        <span className="block">
-                          <label className="block text-[9px] font-bold text-amber-600 uppercase">Monto Gasto ($)</label>
-                          <input
-                            type="text"
-                            className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-bold text-slate-700"
-                            value={formatConPuntos(nuevaTransaccion.montoGastoAsociado)}
-                            onChange={e => setNuevaTransaccion({ ...nuevaTransaccion, montoGastoAsociado: limpiarNumero(e.target.value) })}
-                          />
-                        </span>
-                      </span>
-                    )}
-                  </span>
                 </fieldset>
               )}
 
@@ -1018,29 +1095,15 @@ export default function FinanzasAvicolas() {
                 </fieldset>
               )}
 
-              <span className="grid grid-cols-2 gap-4 block">
-                <span className="block">
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Monto Total ($)</label>
-                  <input
-                    type="text"
-                    disabled
-                    className="w-full px-4 py-2 bg-slate-100 border border-slate-200 rounded-xl text-sm font-extrabold cursor-not-allowed text-slate-800"
-                    placeholder="0"
-                    value={formatConPuntos(nuevaTransaccion.monto)}
-                  />
-                </span>
-
-                <span className="block">
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Estado de la Operación</label>
-                  <select
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#39A900]/20 text-slate-700"
-                    value={nuevaTransaccion.estado}
-                    onChange={e => setNuevaTransaccion({ ...nuevaTransaccion, estado: e.target.value })}
-                  >
-                    <option value="Completado">Completado</option>
-                    <option value="Pendiente">Pendiente</option>
-                  </select>
-                </span>
+              <span className="block">
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Monto Total ($)</label>
+                <input
+                  type="text"
+                  disabled
+                  className="w-full px-4 py-2 bg-slate-100 border border-slate-200 rounded-xl text-sm font-extrabold cursor-not-allowed text-slate-800"
+                  placeholder="0"
+                  value={formatConPuntos(nuevaTransaccion.monto)}
+                />
               </span>
 
               <footer className="pt-4 flex gap-2 justify-end border-t border-slate-100">
@@ -1048,6 +1111,7 @@ export default function FinanzasAvicolas() {
                   type="button"
                   onClick={() => {
                     setIsModalOpen(false);
+                    setTransaccionEnEdicion(null);
                     setNuevaTransaccion({
                       ...estadoInicialFormulario,
                       galpon: galponesDisponibles[0]?.value || ""
@@ -1061,13 +1125,118 @@ export default function FinanzasAvicolas() {
                   type="submit"
                   className="px-5 py-2.5 bg-[#39A900] text-white font-bold text-sm rounded-xl hover:bg-[#329300] hover:shadow-md transition-all cursor-pointer"
                 >
-                  Guardar Registro
+                  {transaccionEnEdicion ? 'Guardar Cambios' : 'Guardar Registro'}
                 </button>
               </footer>
             </form>
           </article>
         </dialog>
       )}
+
+      {clasificacionEnviada && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="clasificacion-enviada-titulo"
+            aria-describedby="clasificacion-enviada-descripcion"
+            className="w-full max-w-xl rounded-2xl bg-white px-6 py-7 text-center shadow-2xl sm:px-10 sm:py-8"
+          >
+            <svg className="mx-auto mb-5 h-8 w-8 text-red-500" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3 22 20H2L12 3Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M12 9v5m0 3h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            <h2 id="clasificacion-enviada-titulo" className="text-xl font-extrabold text-slate-900 sm:text-2xl">
+              Registro enviado a Finanzas
+            </h2>
+            <p id="clasificacion-enviada-descripcion" className="mx-auto mt-3 max-w-md text-sm text-slate-500 sm:text-base">
+              El ingreso de esta clasificación se guardó correctamente en Finanzas.
+            </p>
+            <div className="mt-7 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setClasificacionEnviada(false)}
+                className="rounded-xl border border-slate-300 px-7 py-3 font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                Entendido
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {alertaMontoCero && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="alerta-monto-cero-titulo"
+            aria-describedby="alerta-monto-cero-descripcion"
+            className="w-full max-w-xl rounded-2xl bg-white px-6 py-7 text-center shadow-2xl sm:px-10 sm:py-8"
+          >
+            <svg className="mx-auto mb-5 h-8 w-8 text-red-500" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3 22 20H2L12 3Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M12 9v5m0 3h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            <h2 id="alerta-monto-cero-titulo" className="text-xl font-extrabold text-slate-900 sm:text-2xl">
+              No se puede registrar
+            </h2>
+            <p id="alerta-monto-cero-descripcion" className="mx-auto mt-3 max-w-md text-sm text-slate-500 sm:text-base">
+              No hay monto a registrar. El monto debe ser mayor que cero.
+            </p>
+            <div className="mt-7 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setAlertaMontoCero(false)}
+                className="rounded-xl border border-slate-300 px-7 py-3 font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                Entendido
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {alertaClasificacionRegistrada && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="alerta-clasificacion-registrada-titulo"
+            aria-describedby="alerta-clasificacion-registrada-descripcion"
+            className="w-full max-w-xl rounded-2xl bg-white px-6 py-7 text-center shadow-2xl sm:px-10 sm:py-8"
+          >
+            <svg className="mx-auto mb-5 h-8 w-8 text-amber-500" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 3 22 20H2L12 3Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M12 9v5m0 3h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            <h2 id="alerta-clasificacion-registrada-titulo" className="text-xl font-extrabold text-slate-900 sm:text-2xl">
+              Clasificación ya registrada
+            </h2>
+            <p id="alerta-clasificacion-registrada-descripcion" className="mx-auto mt-3 max-w-md text-sm text-slate-500 sm:text-base">
+              Esta producción ya tiene una clasificación registrada. No se puede volver a registrar desde esta operación.
+            </p>
+            <div className="mt-7 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setAlertaClasificacionRegistrada(false)}
+                className="rounded-xl border border-slate-300 px-7 py-3 font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                Entendido
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      <ConfirmDeleteModal
+        open={Boolean(transaccionPorEliminar)}
+        title="¿Estás seguro de eliminar este registro?"
+        description={`Se eliminará la transacción «${transaccionPorEliminar?.concepto || 'sin concepto'}». Esta acción no se puede deshacer.`}
+        onCancel={() => setTransaccionPorEliminar(null)}
+        onConfirm={confirmarEliminarTransaccion}
+        loading={eliminandoTransaccion}
+      />
     </span>
   );
 }

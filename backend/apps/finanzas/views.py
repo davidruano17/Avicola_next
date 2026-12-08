@@ -1,26 +1,39 @@
 from rest_framework import viewsets, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Sum, Q
+from apps.usuarios.permissions import IsInstructorOrReadOnly
+from apps.produccion.models import ProduccionHuevos, ClasificacionHuevos
+from apps.produccion.serializers import es_produccion_anulada, es_clasificacion_anulada
+from apps.trazabilidad.services import (
+    _snapshot_finanza,
+    registrar_creacion_finanza,
+    registrar_modificacion_finanza,
+    registrar_anulacion_finanza,
+)
 
 from .models import FinanzasUdAvicola
 from .serializers import FinanzasUdAvicolaSerializer
+
 
 class FinanzasUdAvicolaViewSet(viewsets.ModelViewSet):
     """
     CRUD del módulo Finanzas:
     - Inyecta automáticamente usuario=request.user en creación.
-    - Filtros por rango de fechas (fechaInicio, fechaFin), galpón, tipo y estado.
-    - Endpoint /resumen/ con métricas consolidadas alineadas con la vista de Next.js:
-      * ingresosTotales, gastosTotales, utilidadNeta
-      * desglose por categorías (Alimentos, Salud/Vet, Infraestructura, Venta de Huevos)
-      * métricas por calibre de huevo (C, B, A, AA, AAA, Jumbo)
-      * estructura gráfica de 12 meses (ENE a DIC).
+    - Soporta vinculación con Producción y/o Clasificación de origen.
+    - Registra eventos en `historico_trazabilidad` y genera notificaciones automáticas.
+    - Anulación lógica cambiando estado a 'Cancelado' (conservando el registro y su historial).
     """
-    queryset = FinanzasUdAvicola.objects.select_related('galpon', 'usuario').all().order_by('-fnzs_fecha_operacion', '-finanzas_ud_avicola_id')
+    queryset = (
+        FinanzasUdAvicola.objects
+        .select_related('galpon', 'usuario', 'relacion_produccion')
+        .all()
+        .order_by('-fnzs_fecha_operacion', '-finanzas_ud_avicola_id')
+    )
     serializer_class = FinanzasUdAvicolaSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsInstructorOrReadOnly]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -29,6 +42,10 @@ class FinanzasUdAvicolaViewSet(viewsets.ModelViewSet):
         estado = self.request.query_params.get('estado')
         fecha_inicio = self.request.query_params.get('fechaInicio') or self.request.query_params.get('fecha_inicio')
         fecha_fin = self.request.query_params.get('fechaFin') or self.request.query_params.get('fecha_fin')
+        incluir_cancelados = (self.request.query_params.get('incluir_cancelados') or '').lower() in ['true', '1', 'si']
+
+        if self.action in ['list', 'resumen'] and not estado and not incluir_cancelados:
+            qs = qs.exclude(fnzs_estado_operacion=FinanzasUdAvicola.EstadoOperacion.CANCELADO)
 
         if galpon:
             try:
@@ -51,24 +68,97 @@ class FinanzasUdAvicolaViewSet(viewsets.ModelViewSet):
 
         return qs
 
+    def _extraer_y_validar_vinculos(self, request):
+        raw_prod = request.data.get('produccion_id') or request.data.get('produccion')
+        raw_clas = request.data.get('clasificacion_id') or request.data.get('clasificacion')
+        prod_id = None
+        clas_id = None
+
+        if raw_clas not in (None, ''):
+            try:
+                cid = int(raw_clas)
+                clas = ClasificacionHuevos.objects.filter(clasificacion_id=cid).first()
+                if not clas:
+                    raise ValidationError({'clasificacion_id': 'La clasificación de origen no existe.'})
+                if es_clasificacion_anulada(clas):
+                    raise ValidationError({'clasificacion_id': 'No se puede vincular una clasificación anulada.'})
+                clas_id = clas.clasificacion_id
+                if not raw_prod and clas.produccion_id:
+                    prod_id = clas.produccion_id
+            except (ValueError, TypeError):
+                raise ValidationError({'clasificacion_id': 'El ID de clasificación no es válido.'})
+
+        if raw_prod not in (None, ''):
+            try:
+                pid = int(raw_prod)
+                prod = ProduccionHuevos.objects.filter(produccion_id=pid).first()
+                if not prod:
+                    raise ValidationError({'produccion_id': 'La producción de origen no existe.'})
+                if es_produccion_anulada(prod):
+                    raise ValidationError({'produccion_id': 'No se puede vincular una producción anulada.'})
+                prod_id = prod.produccion_id
+            except (ValueError, TypeError):
+                raise ValidationError({'produccion_id': 'El ID de producción no es válido.'})
+
+        return prod_id, clas_id
+
     def perform_create(self, serializer):
-        serializer.save(usuario=self.request.user)
+        prod_id, clas_id = self._extraer_y_validar_vinculos(self.request)
+        with transaction.atomic():
+            instance = serializer.save(usuario=self.request.user)
+            registrar_creacion_finanza(
+                instance,
+                self.request.user,
+                produccion_id=prod_id,
+                clasificacion_id=clas_id,
+            )
+
+    def perform_update(self, serializer):
+        prod_id, clas_id = self._extraer_y_validar_vinculos(self.request)
+        with transaction.atomic():
+            antes = _snapshot_finanza(serializer.instance)
+            instance = serializer.save()
+            registrar_modificacion_finanza(
+                instance,
+                self.request.user,
+                antes,
+                produccion_id=prod_id,
+                clasificacion_id=clas_id,
+            )
+
+    def _anular_instancia(self, instance):
+        with transaction.atomic():
+            if instance.fnzs_estado_operacion == FinanzasUdAvicola.EstadoOperacion.CANCELADO:
+                return instance
+            instance.fnzs_estado_operacion = FinanzasUdAvicola.EstadoOperacion.CANCELADO
+            instance.save(update_fields=['fnzs_estado_operacion'])
+            registrar_anulacion_finanza(instance, self.request.user)
+            return instance
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self._anular_instancia(instance)
+        return Response({'status': 'Cancelado', 'id': instance.finanzas_ud_avicola_id}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post', 'patch'])
+    def anular(self, request, pk=None):
+        instance = self.get_object()
+        self._anular_instancia(instance)
+        return Response(self.get_serializer(instance).data, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['get'])
     def resumen(self, request):
-        qs = self.get_queryset()
+        qs = self.get_queryset().exclude(fnzs_estado_operacion=FinanzasUdAvicola.EstadoOperacion.CANCELADO)
 
         total_ingresos = qs.filter(fnzs_tipo_operacion='Ingreso').aggregate(total=Sum('fnzs_monto_total'))['total'] or 0
         total_gastos = qs.filter(fnzs_tipo_operacion='Gasto').aggregate(total=Sum('fnzs_monto_total'))['total'] or 0
         utilidad_neta = total_ingresos - total_gastos
 
-        # Categorías calculadas
         gasto_alimentos = qs.filter(fnzs_tipo_operacion='Gasto', fnzs_categoria_gasto='Alimento').aggregate(total=Sum('fnzs_monto_total'))['total'] or 0
         gasto_salud = qs.filter(fnzs_tipo_operacion='Gasto', fnzs_categoria_gasto='Medicina').aggregate(total=Sum('fnzs_monto_total'))['total'] or 0
         gasto_infraestructura = qs.filter(fnzs_tipo_operacion='Gasto', fnzs_categoria_gasto='Mantenimiento').aggregate(total=Sum('fnzs_monto_total'))['total'] or 0
         ingreso_huevos = qs.filter(fnzs_tipo_operacion='Ingreso', fnzs_categoria_gasto='Ventas').aggregate(total=Sum('fnzs_monto_total'))['total'] or 0
 
-        # Métricas por calibre de huevo (C, B, A, AA, AAA, Jumbo)
         calibres = ['C', 'B', 'A', 'AA', 'AAA', 'Jumbo']
         metricas_calibre = {}
         for c in calibres:
@@ -82,7 +172,6 @@ class FinanzasUdAvicolaViewSet(viewsets.ModelViewSet):
                 'precioPromedio': float(round(promedio, 2))
             }
 
-        # Gráfica mensual fija de 12 meses
         meses_nombres = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"]
         grafica_mensual = [
             {'clave': f"{i+1:02d}", 'nombre': meses_nombres[i], 'ingresos': 0.0, 'gastos': 0.0}

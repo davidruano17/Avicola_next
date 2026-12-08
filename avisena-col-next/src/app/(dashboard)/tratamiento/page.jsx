@@ -52,19 +52,18 @@ export default function TratamientoView() {
   };
 
   const guardarTratamiento = async (formData) => {
-    const nuevoTratamiento = {
-      id: Date.now(),
-      ...formData,
-      estado: 'Activo',
-      fechaRegistro: new Date().toISOString()
-    };
-
-    let tratamientoFinal = nuevoTratamiento;
+    let tratamientoFinal;
     try {
-      const res = await api.post('/sanidad/tratamientos/', nuevoTratamiento);
-      if (res && res.id) tratamientoFinal = res;
+      tratamientoFinal = await api.post('/sanidad/tratamientos/', {
+        ...formData,
+        estado: 'Activo',
+      });
+      if (!tratamientoFinal?.id) {
+        throw new Error('El servidor no confirmó el registro del tratamiento.');
+      }
     } catch (err) {
-      console.warn("Fallo al guardar tratamiento en API, usando respaldo local:", err);
+      showNotification(err?.message || 'No se pudo registrar el tratamiento en el servidor.');
+      return;
     }
 
     const tratamientosActualizados = [tratamientoFinal, ...tratamientos];
@@ -83,11 +82,13 @@ export default function TratamientoView() {
     if (tratamientoPendienteEliminar === null) return;
 
     try {
-      if (typeof tratamientoPendienteEliminar === 'number' && tratamientoPendienteEliminar < 100000000000) {
-        await api.delete(`/sanidad/tratamientos/${tratamientoPendienteEliminar}/`);
+      if (typeof tratamientoPendienteEliminar !== 'number' || tratamientoPendienteEliminar >= 100000000000) {
+        throw new Error('El tratamiento aún no tiene un identificador persistido en el servidor.');
       }
+      await api.delete(`/sanidad/tratamientos/${tratamientoPendienteEliminar}/`);
     } catch (err) {
-      console.warn("Fallo al eliminar tratamiento en API, aplicando respaldo local:", err);
+      showNotification(err?.message || 'No se pudo eliminar el tratamiento en el servidor.');
+      return;
     }
 
     const tratamientosActualizados = tratamientos.filter(t => t.id !== tratamientoPendienteEliminar);
@@ -100,11 +101,13 @@ export default function TratamientoView() {
 
   const completarTratamiento = async (id) => {
     try {
-      if (id && typeof id === 'number' && id < 100000000000) {
-        await api.patch(`/sanidad/tratamientos/${id}/`, { estado: 'Completado' });
+      if (!id || typeof id !== 'number' || id >= 100000000000) {
+        throw new Error('El tratamiento aún no tiene un identificador persistido en el servidor.');
       }
+      await api.patch(`/sanidad/tratamientos/${id}/`, { estado: 'Completado' });
     } catch (err) {
-      console.warn("Fallo al actualizar tratamiento en API, usando respaldo local:", err);
+      showNotification(err?.message || 'No se pudo actualizar el tratamiento en el servidor.');
+      return;
     }
 
     const tratamientosActualizados = tratamientos.map(t =>
@@ -115,7 +118,17 @@ export default function TratamientoView() {
     showNotification('✓ Tratamiento marcado como completado');
   };
 
-  const cancelarTratamiento = (id) => {
+  const cancelarTratamiento = async (id) => {
+    try {
+      if (!id || typeof id !== 'number' || id >= 100000000000) {
+        throw new Error('El tratamiento aún no tiene un identificador persistido en el servidor.');
+      }
+      await api.patch(`/sanidad/tratamientos/${id}/`, { estado: 'Cancelado' });
+    } catch (err) {
+      showNotification(err?.message || 'No se pudo cancelar el tratamiento en el servidor.');
+      return;
+    }
+
     const tratamientosActualizados = tratamientos.map(t =>
       t.id === id ? { ...t, estado: 'Cancelado' } : t
     );

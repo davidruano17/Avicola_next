@@ -13,11 +13,7 @@ export default function Page() {
   const [usuarios, setUsuarios] = useState([]);
   const [usuariosFiltrados, setUsuariosFiltrados] = useState([]);
 
-  const [roles, setRoles] = useState([
-    "Instructor lider",
-    "Instructor investigador",
-    "Aprendiz de contrato",
-  ]);
+  const [roles, setRoles] = useState([]);
   const [rolesObjetos, setRolesObjetos] = useState([]);
   const [modalEditarAbierto, setModalEditarAbierto] = useState(false);
   const [usuarioEditar, setUsuarioEditar] = useState(null);
@@ -52,58 +48,26 @@ export default function Page() {
     async function cargarDatos() {
       try {
         const [usersRes, rolesRes] = await Promise.all([
-          api.get('/usuarios/').catch(() => null),
-          api.get('/roles/').catch(() => null)
+          api.get('/usuarios/'),
+          api.get('/roles/')
         ]);
 
         const usersListRaw = Array.isArray(usersRes) ? usersRes : (usersRes?.results || []);
-        if (usersListRaw.length > 0) {
-          const usersList = usersListRaw.map((u) => ({
-            ...u,
-            estado: (u.estado || "ACTIVO").toUpperCase(),
-          }));
-          // Preservar usuarios locales creados sin conexión pendientes de sincronizar
-          const guardados = (JSON.parse(localStorage.getItem("usuarios")) || []).map((u) => ({
-            ...u,
-            estado: (u.estado || "ACTIVO").toUpperCase(),
-          }));
-          const pendientesLocales = guardados.filter(g =>
-            !usersList.some(u => String(u.id) === String(g.id)) &&
-            (typeof g.id === 'string' && g.id.startsWith('temp_') || Number(g.id) > 100000000000)
-          );
-          const combinados = [...pendientesLocales, ...usersList];
-          setUsuarios(combinados);
-          setUsuariosFiltrados(combinados);
-          localStorage.setItem("usuarios", JSON.stringify(combinados));
-        } else {
-          const datos = (JSON.parse(localStorage.getItem("usuarios")) || []).map((u) => ({
-            ...u,
-            estado: (u.estado || "ACTIVO").toUpperCase(),
-          }));
-          setUsuarios(datos);
-          setUsuariosFiltrados(datos);
-        }
-
-        const rolesList = Array.isArray(rolesRes) ? rolesRes : (rolesRes?.results || []);
-        if (rolesList.length > 0) {
-          setRolesObjetos(rolesList);
-          localStorage.setItem("roles_objetos", JSON.stringify(rolesList));
-          const nombres = rolesList.map(r => r.nombre || r.rol_nombre || r);
-          setRoles(nombres);
-          localStorage.setItem("roles", JSON.stringify(nombres));
-        } else {
-          const rolesGuardados = JSON.parse(localStorage.getItem("roles"));
-          if (rolesGuardados) setRoles(rolesGuardados);
-          const rolesObjGuardados = JSON.parse(localStorage.getItem("roles_objetos") || "[]");
-          if (rolesObjGuardados.length > 0) setRolesObjetos(rolesObjGuardados);
-        }
-      } catch (err) {
-        const datos = (JSON.parse(localStorage.getItem("usuarios")) || []).map((u) => ({
+        const usersList = usersListRaw.map((u) => ({
           ...u,
           estado: (u.estado || "ACTIVO").toUpperCase(),
         }));
-        setUsuarios(datos);
-        setUsuariosFiltrados(datos);
+        setUsuarios(usersList);
+        setUsuariosFiltrados(usersList);
+
+        const rolesList = Array.isArray(rolesRes) ? rolesRes : (rolesRes?.results || []);
+        setRolesObjetos(rolesList);
+        setRoles(rolesList.map(r => r.nombre || r.rol_nombre || r));
+      } catch {
+        setUsuarios([]);
+        setUsuariosFiltrados([]);
+        setRolesObjetos([]);
+        setRoles([]);
       }
     }
 

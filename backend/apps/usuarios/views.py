@@ -10,7 +10,8 @@ from .serializers import (
     RolSerializer,
     UsuarioDetailSerializer,
     UsuarioCreateUpdateSerializer,
-    LoginSerializer
+    LoginSerializer,
+    UsuarioTokenRefreshSerializer,
 )
 from .permissions import IsAdminUserRole, IsAdminOrSelf
 
@@ -21,6 +22,10 @@ class LoginView(APIView):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data, status=status.HTTP_200_OK)
+
+
+class UsuarioTokenRefreshView(TokenRefreshView):
+    serializer_class = UsuarioTokenRefreshSerializer
 
 
 class PerfilUsuarioView(APIView):
@@ -101,7 +106,12 @@ class RolViewSet(viewsets.ModelViewSet):
     """
     queryset = Rol.objects.all().order_by('rol_id')
     serializer_class = RolSerializer
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsAdminUserRole()]
+        return [IsAuthenticated()]
 
     def get_queryset(self):
         qs = super().get_queryset()

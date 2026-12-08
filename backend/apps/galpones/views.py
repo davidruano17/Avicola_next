@@ -1,6 +1,5 @@
 from rest_framework import viewsets, status
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
 from django.db.models.deletion import ProtectedError
 from django.db import IntegrityError
 
@@ -18,7 +17,10 @@ class GalponViewSet(viewsets.ModelViewSet):
     """
     queryset = Galpon.objects.all().order_by('-galpon_id')
     serializer_class = GalponSerializer
-    permission_classes = [IsAuthenticated]
+    def get_permissions(self):
+        if self.action == 'destroy':
+            return [IsAdminUserRole()]
+        return [IsInstructorOrReadOnly()]
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()

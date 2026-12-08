@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { UserPlus, Activity } from 'lucide-react';
 import api from '@/services/api';
+import InicioGraficas from '@/components/InicioGraficas';
 
 export default function Page() {
   const [currentUser, setCurrentUser] = useState({
@@ -12,14 +13,6 @@ export default function Page() {
   });
   const [greeting, setGreeting] = useState('');
   const [currentDate, setCurrentDate] = useState('');
-  const [metricas, setMetricas] = useState({
-    usuariosActivos: 0,
-    totalAvesActivas: 0,
-    reportesSemanales: 0,
-    alertasSanitarias: 0,
-    saludSistema: 100,
-    totalHuevosRecolectados: 0,
-  });
   const [reportesRecientes, setReportesRecientes] = useState([]);
 
   useEffect(() => {
@@ -73,56 +66,15 @@ export default function Page() {
 
     async function cargarDashboard() {
       try {
-        const res = await api.get('/reportes/dashboard/').catch(() => null);
-        if (res && res.resumen_general) {
-          const rg = res.resumen_general;
-          setMetricas({
-            usuariosActivos: rg.usuarios_activos ?? 0,
-            totalAvesActivas: rg.total_aves_activas ?? 0,
-            reportesSemanales: rg.total_reportes ?? 0,
-            alertasSanitarias: (rg.total_aves_enfermas || 0) + (rg.total_mortalidad_aves || 0),
-            saludSistema: rg.salud_sistema_porcentaje ?? 98,
-            totalHuevosRecolectados: rg.total_huevos_recolectados ?? 0,
-          });
-          if (Array.isArray(res.reportes_recientes)) {
-            setReportesRecientes(res.reportes_recientes);
-          }
-          localStorage.setItem('avisena_dashboard_cache', JSON.stringify(res));
-          return;
-        }
-      } catch { }
-
-      // Fallback local si el backend está offline
-      try {
-        const cache = JSON.parse(localStorage.getItem('avisena_dashboard_cache') || 'null');
-        if (cache && cache.resumen_general) {
-          const rg = cache.resumen_general;
-          setMetricas({
-            usuariosActivos: rg.usuarios_activos ?? 0,
-            totalAvesActivas: rg.total_aves_activas ?? 0,
-            reportesSemanales: rg.total_reportes ?? 0,
-            alertasSanitarias: (rg.total_aves_enfermas || 0) + (rg.total_mortalidad_aves || 0),
-            saludSistema: rg.salud_sistema_porcentaje ?? 98,
-            totalHuevosRecolectados: rg.total_huevos_recolectados ?? 0,
-          });
-          if (Array.isArray(cache.reportes_recientes)) {
-            setReportesRecientes(cache.reportes_recientes);
-          }
-          return;
-        }
-        const usuariosLocal = JSON.parse(localStorage.getItem('usuarios') || '[]');
-        const histLocal = JSON.parse(localStorage.getItem('historial') || '[]');
-        const mortLocal = JSON.parse(localStorage.getItem('registrosMortalidad') || '[]');
-        const morbLocal = JSON.parse(localStorage.getItem('historialMorbilidad') || '[]');
-        setMetricas({
-          usuariosActivos: usuariosLocal.filter(u => (u.estado || 'ACTIVO').toUpperCase() === 'ACTIVO').length || 3,
-          totalAvesActivas: 0,
-          reportesSemanales: histLocal.length + mortLocal.length + morbLocal.length,
-          alertasSanitarias: morbLocal.length,
-          saludSistema: 98,
-          totalHuevosRecolectados: histLocal.reduce((acc, h) => acc + Number(h.huevos || h.totalHuevos || 0), 0),
-        });
-      } catch { }
+        const res = await api.get('/reportes/dashboard/');
+        if (Array.isArray(res?.reportes_recientes)) setReportesRecientes(res.reportes_recientes);
+        localStorage.setItem('avisena_dashboard_cache', JSON.stringify(res));
+      } catch {
+        try {
+          const cache = JSON.parse(localStorage.getItem('avisena_dashboard_cache') || 'null');
+          if (Array.isArray(cache?.reportes_recientes)) setReportesRecientes(cache.reportes_recientes);
+        } catch { }
+      }
     }
 
     cargarDashboard();
@@ -146,51 +98,7 @@ export default function Page() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-slate-500 font-medium text-sm">Usuarios Activos</p>
-              <h3 className="text-3xl font-bold mt-2">{metricas.usuariosActivos}</h3>
-            </div>
-            <span className="bg-green-100 text-green-600 text-xs font-bold px-2 py-1 rounded-lg">
-              {metricas.totalAvesActivas.toLocaleString('es-CO')} aves
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-slate-500 font-medium text-sm">Registros Operativos</p>
-              <h3 className="text-3xl font-bold mt-2">{metricas.reportesSemanales}</h3>
-            </div>
-            <span className="bg-green-100 text-green-600 text-xs font-bold px-2 py-1 rounded-lg">
-              {metricas.totalHuevosRecolectados.toLocaleString('es-CO')} huevos
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-slate-500 font-medium text-sm">Eventos Sanitarios (Aves)</p>
-              <h3 className="text-3xl font-bold mt-2">{metricas.alertasSanitarias}</h3>
-            </div>
-            <span className="bg-amber-100 text-amber-600 text-xs font-bold px-2 py-1 rounded-lg">Sanidad</span>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-slate-500 font-medium text-sm">Salud del Lote</p>
-              <h3 className="text-3xl font-bold mt-2">{metricas.saludSistema}%</h3>
-            </div>
-            <span className="bg-slate-100 text-slate-500 text-xs font-bold px-2 py-1 rounded-lg">Viabilidad</span>
-          </div>
-        </div>
-      </div>
+      <InicioGraficas />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">

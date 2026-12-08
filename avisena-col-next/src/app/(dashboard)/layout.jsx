@@ -19,9 +19,7 @@ import {
   MessageCircle,
   FilePenLine,
   House,
-  ChartNoAxesCombined,
-  MessageCircle,
-  BarChart3
+  ChartNoAxesCombined
 } from 'lucide-react';
 
 const logoSena = '/assets/images/logo-sena-verde-complementario-svg-2022.svg';
@@ -67,9 +65,27 @@ export default function DashboardLayout({ children }) {
   // render en servidor (Next pre-renderiza los Client Components en el server).
   const [mounted, setMounted] = useState(false);
   const [pendientesSync, setPendientesSync] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   useEffect(() => {
     setMounted(true);
+
+    // Aplicar tema guardado (claro / oscuro / automático) al cargar el dashboard
+    try {
+      const savedSettings = JSON.parse(localStorage.getItem('avisena_settings') || '{}');
+      const theme = savedSettings.theme;
+      if (theme === 'dark') {
+        document.documentElement.classList.add('dark');
+        document.documentElement.classList.remove('light');
+      } else if (theme === 'light') {
+        document.documentElement.classList.remove('dark');
+        document.documentElement.classList.add('light');
+      } else if (theme === 'auto') {
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.classList.toggle('dark', prefersDark);
+        document.documentElement.classList.toggle('light', !prefersDark);
+      }
+    } catch {}
 
     // Actualizar conteo inicial de peticiones pendientes
     const pendientes = obtenerPendientes();
@@ -102,6 +118,39 @@ export default function DashboardLayout({ children }) {
     };
   }, []);
 
+  // Contador en tiempo real de notificaciones no leídas en el menú lateral
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let activo = true;
+
+    const cargarContadorNotificaciones = async () => {
+      const token = localStorage.getItem('user_token');
+      if (!token) return;
+      try {
+        const res = await api.get('/notificaciones/contador/');
+        if (activo && res) {
+          setUnreadNotifications(Number(res.unread ?? res.no_leidas ?? 0));
+        }
+      } catch {}
+    };
+
+    cargarContadorNotificaciones();
+    const intervalo = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        cargarContadorNotificaciones();
+      }
+    }, 15000);
+
+    const onNotifUpdate = () => cargarContadorNotificaciones();
+    window.addEventListener('avisena:notifications-updated', onNotifUpdate);
+
+    return () => {
+      activo = false;
+      clearInterval(intervalo);
+      window.removeEventListener('avisena:notifications-updated', onNotifUpdate);
+    };
+  }, [pathname]);
+
   const isUsersActive = [
     '/prodfunfinal',
     '/registro_clasificacion',
@@ -126,7 +175,6 @@ export default function DashboardLayout({ children }) {
     '/lotes': 'Administrar galpones de aves',
     '/dashboard': 'Inicio',
     '/finanzas': 'Finanzas',
-    '/estadisticas': 'Estadísticas y Análisis',
     '/chatbox': 'Asistente Virtual Avícola',
 
   };
@@ -149,8 +197,27 @@ export default function DashboardLayout({ children }) {
 
   // Si no hay usuario logueado, redirige a login de inmediato
   useEffect(() => {
+    try {
+      const usersCache = JSON.parse(localStorage.getItem('usuarios') || '[]');
+      if (Array.isArray(usersCache)) {
+        const sanitizedUsers = usersCache.map((user) =>
+          Object.fromEntries(Object.entries(user).filter(([key]) => !['password', 'usu_password'].includes(key)))
+        );
+        localStorage.setItem('usuarios', JSON.stringify(sanitizedUsers));
+      }
+    } catch {
+      localStorage.removeItem('usuarios');
+    }
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const key = localStorage.key(index);
+      if (key?.startsWith('user_password_')) localStorage.removeItem(key);
+    }
+
     const token = localStorage.getItem('user_token');
-    if (!token) {
+    if (!token || token.startsWith('token-') || token.startsWith('dummy-token')) {
+      localStorage.removeItem('user_token');
+      localStorage.removeItem('refresh_token');
+      localStorage.removeItem('user_id');
       router.push('/login');
     }
   }, [router]);
@@ -193,7 +260,7 @@ export default function DashboardLayout({ children }) {
 
     async function fetchPerfilReal() {
       const token = localStorage.getItem('user_token');
-      if (!token || token.startsWith('token-') || token.startsWith('dummy-token')) return;
+      if (!token) return;
       try {
         const me = await api.get('/auth/me/').catch(() => null);
         if (me && (me.nombre || me.email)) {
@@ -292,10 +359,6 @@ export default function DashboardLayout({ children }) {
               <FileText className="w-5 h-5 shrink-0" />
               <span className={`transition-opacity duration-200 whitespace-nowrap ${isSidebarCollapsed ? 'hidden' : 'block'}`}>Reportes</span>
             </NavLink>
-            <NavLink to="/estadisticas" className={({ isActive }) => `flex items-center h-12 rounded-lg text-slate-600 dark:text-[#becbb3] hover:bg-[#f1f5f9] dark:hover:bg-[#162035] hover:text-slate-900 dark:hover:text-white transition-all duration-200 w-full cursor-pointer box-border no-underline ${isSidebarCollapsed ? 'justify-center px-0' : 'gap-4 px-4'} ${isActive ? 'bg-[#f1f5f9] dark:bg-[#162035] text-[#49e619] dark:text-white' : ''}`}>
-              <BarChart3 className="w-5 h-5 shrink-0" />
-              <span className={`transition-opacity duration-200 whitespace-nowrap ${isSidebarCollapsed ? 'hidden' : 'block'}`}>Estadísticas y Análisis</span>
-            </NavLink>
             {role === "admin" && (
             <NavLink to="/finanzas" className={({ isActive }) => `flex items-center h-12 rounded-lg text-slate-600 dark:text-[#becbb3] hover:bg-[#f1f5f9] dark:hover:bg-[#162035] hover:text-slate-900 dark:hover:text-white transition-all duration-200 w-full cursor-pointer box-border no-underline ${isSidebarCollapsed ? 'justify-center px-0' : 'gap-4 px-4'} ${isActive ? 'bg-[#f1f5f9] dark:bg-[#162035] text-[#49e619] dark:text-white' : ''}`}>
               <ChartNoAxesCombined className="w-5 h-5 shrink-0" />
@@ -303,9 +366,21 @@ export default function DashboardLayout({ children }) {
             </NavLink>
             )}
 
-            <NavLink to="/notificaciones" className={({ isActive }) => `flex items-center h-12 rounded-lg text-slate-600 dark:text-[#becbb3] hover:bg-[#f1f5f9] dark:hover:bg-[#162035] hover:text-slate-900 dark:hover:text-white transition-all duration-200 w-full cursor-pointer box-border no-underline ${isSidebarCollapsed ? 'justify-center px-0' : 'gap-4 px-4'} ${isActive ? 'bg-[#f1f5f9] dark:bg-[#162035] text-[#49e619] dark:text-white' : ''}` }>
-              <Bell className="w-5 h-5 shrink-0" />
-              <span className={`transition-opacity duration-200 whitespace-nowrap ${isSidebarCollapsed ? 'hidden' : 'block'}`}>Notificaciones</span>
+            <NavLink to="/notificaciones" className={({ isActive }) => `relative flex items-center h-12 rounded-lg text-slate-600 dark:text-[#becbb3] hover:bg-[#f1f5f9] dark:hover:bg-[#162035] hover:text-slate-900 dark:hover:text-white transition-all duration-200 w-full cursor-pointer box-border no-underline ${isSidebarCollapsed ? 'justify-center px-0' : 'gap-4 px-4'} ${isActive ? 'bg-[#f1f5f9] dark:bg-[#162035] text-[#49e619] dark:text-white' : ''}` }>
+              <span className="relative inline-flex shrink-0">
+                <Bell className="w-5 h-5 shrink-0" />
+                {isSidebarCollapsed && unreadNotifications > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#39A900] text-white text-[9px] font-black flex items-center justify-center">
+                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                  </span>
+                )}
+              </span>
+              <span className={`flex-1 transition-opacity duration-200 whitespace-nowrap ${isSidebarCollapsed ? 'hidden' : 'block'}`}>Notificaciones</span>
+              {!isSidebarCollapsed && unreadNotifications > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[#39A900] text-white text-[11px] font-extrabold leading-none">
+                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                </span>
+              )}
             </NavLink>
             <NavLink to="/chatbox" className={({ isActive }) => `flex items-center h-12 rounded-lg text-slate-600 dark:text-[#becbb3] hover:bg-[#f1f5f9] dark:hover:bg-[#162035] hover:text-slate-900 dark:hover:text-white transition-all duration-200 w-full cursor-pointer box-border no-underline ${isSidebarCollapsed ? 'justify-center px-0' : 'gap-4 px-4'} ${isActive ? 'bg-[#f1f5f9] dark:bg-[#162035] text-[#49e619] dark:text-white' : ''}`}>
               <MessageCircle className="w-5 h-5 shrink-0" />

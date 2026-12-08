@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { getApiBaseUrl } from '@/services/api';
 
 export default function Forminiciosesion() {
     const [email, setEmail] = useState('');
@@ -8,39 +9,34 @@ export default function Forminiciosesion() {
     const [error, setError] = useState(false);
     const navigate = useNavigate();
 
-    const handleLogin = (e) => {
+    const handleLogin = async (e) => {
         e.preventDefault();
         const trimmedEmail = email.trim();
         const trimmedPassword = password.trim();
 
-        if (trimmedEmail === 'admin' || trimmedEmail === 'aprendiz' || trimmedEmail === 'investigador') {
-            localStorage.setItem('user_token', 'token-' + trimmedEmail);
-            localStorage.setItem('user_id', trimmedEmail);
-            navigate('/dashboard');
-            return;
-        }
-
-        const usuariosGuardados = JSON.parse(localStorage.getItem('usuarios')) || [];
-        const usuarioEncontrado = usuariosGuardados.find(
-            (u) => u.email && u.email.trim().toLowerCase() === trimmedEmail.toLowerCase()
-        );
-
-        if (usuarioEncontrado && (!usuarioEncontrado.password || usuarioEncontrado.password === trimmedPassword)) {
-            let roleId = 'admin';
-            const rolStr = (usuarioEncontrado.rol || '').toLowerCase();
-            if (rolStr.includes('aprendiz')) {
-                roleId = 'aprendiz';
-            } else if (rolStr.includes('investigador')) {
-                roleId = 'investigador';
+        try {
+            const response = await fetch(`${getApiBaseUrl()}/auth/login/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: trimmedEmail, password: trimmedPassword }),
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok || !data?.access) {
+                setError(true);
+                return;
             }
 
-            localStorage.setItem('user_token', 'token-' + (usuarioEncontrado.id || Date.now()));
+            const rolStr = (data.usuario?.rol || '').toLowerCase();
+            const roleId = rolStr.includes('aprendiz')
+                ? 'aprendiz'
+                : rolStr.includes('investigador') ? 'investigador' : 'admin';
+            localStorage.setItem('user_token', data.access);
+            if (data.refresh) localStorage.setItem('refresh_token', data.refresh);
             localStorage.setItem('user_id', roleId);
             navigate('/dashboard');
-            return;
+        } catch {
+            setError(true);
         }
-
-        setError(true);
         setTimeout(() => setError(false), 5000);
     };
 

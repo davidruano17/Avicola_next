@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from 'react';
+import api from '@/services/api';
 
 const nombresPerfilPorUsuario = {
   admin: 'Instructor Líder (Admin)',
@@ -9,6 +10,7 @@ const nombresPerfilPorUsuario = {
 };
 export default function FormMorbilidad({ onSubmit, onClose, initialData = null }) {
   const [galponesDisponibles, setGalponesDisponibles] = useState([]);
+  const [cargandoGalpones, setCargandoGalpones] = useState(true);
   const [formData, setFormData] = useState({
     responsable: initialData?.responsable || '',
     fecha: initialData?.fecha || '',
@@ -22,27 +24,40 @@ export default function FormMorbilidad({ onSubmit, onClose, initialData = null }
   });
 
   useEffect(() => {
-    if (initialData) return;
-
-    const userId = localStorage.getItem('user_id') || 'admin';
-    const nombrePorDefecto = nombresPerfilPorUsuario[userId] || nombresPerfilPorUsuario.admin;
-    const perfilGuardado = localStorage.getItem(`user_profile_${userId}`);
-
-    if (perfilGuardado) {
+    let activo = true;
+    async function cargarGalponesDisponibles() {
       try {
-        const perfil = JSON.parse(perfilGuardado);
-        if (typeof perfil?.name === 'string' && perfil.name.trim()) {
-          setFormData((prev) => ({ ...prev, responsable: perfil.name.trim() }));
-          return;
+        const respuesta = await api.get('/galpones/');
+        const filas = Array.isArray(respuesta) ? respuesta : (respuesta?.results || []);
+        const opciones = filas
+          .map((galpon) => {
+            const raw = galpon.galp_numero_galpon ?? galpon.numeroGalpon ?? galpon.galpon ?? galpon.lote ?? galpon.galpon_id ?? galpon.id;
+            const digitos = String(raw ?? '').match(/\d+/)?.[0];
+            if (!digitos) return null;
+            const valor = String(Number(digitos));
+            return {
+              valor,
+              etiqueta: `Galp\u00f3n ${valor}`,
+            };
+          })
+          .filter(Boolean);
+        const unicos = [...new Map(opciones.map((opcion) => [opcion.valor, opcion])).values()];
+        if (!activo) return;
+        setGalponesDisponibles(unicos);
+        const galponInicial = String(initialData?.galpon ?? '').match(/\d+/)?.[0];
+        if (galponInicial) {
+          const existente = unicos.find((opcion) => opcion.valor === String(Number(galponInicial)));
+          if (existente) setFormData((prev) => ({ ...prev, galpon: existente.valor }));
         }
-      } catch { }
-      try {
-        const local = JSON.parse(localStorage.getItem('historialgalpones') || '[]');
-        if (Array.isArray(local) && local.length > 0) setGalponesDisponibles(local);
-      } catch { }
+      } catch (error) {
+        console.error('No se pudieron cargar los galpones disponibles para morbilidad.', error);
+        if (activo) setGalponesDisponibles([]);
+      } finally {
+        if (activo) setCargandoGalpones(false);
+      }
     }
-
-    setFormData((prev) => ({ ...prev, responsable: nombrePorDefecto }));
+    cargarGalponesDisponibles();
+    return () => { activo = false; };
   }, [initialData]);
 
   useEffect(() => {
@@ -142,23 +157,11 @@ export default function FormMorbilidad({ onSubmit, onClose, initialData = null }
                 >
                   <option value="">Seleccionar galpón...</option>
                   {galponesDisponibles.length > 0 ? (
-                    Array.from(
-                      new Map(
-                        galponesDisponibles.map(g => {
-                          const num = String(g.galp_numero_galpon ?? g.numeroGalpon ?? g.galpon ?? g.lote ?? '01').replace(/\D/g, '') || String(g.galpon || g.lote || '01');
-                          const val = num.padStart(2, '0');
-                          const label = g.galpon && /^galp/i.test(String(g.galpon)) ? g.galpon : `Galpón ${val}`;
-                          return [val, { val, label }];
-                        })
-                      ).values()
-                    ).map(opt => (
-                      <option key={opt.val} value={opt.val}>{opt.label}</option>
+                    galponesDisponibles.map((opcion) => (
+                      <option key={opcion.valor} value={opcion.valor}>{opcion.etiqueta}</option>
                     ))
                   ) : (
-                    <>
-                      <option value="01">Galpón 01</option>
-                      <option value="02">Galpón 02</option>
-                    </>
+                    <option value="" disabled>{cargandoGalpones ? 'Cargando galpones...' : 'No hay galpones disponibles'}</option>
                   )}
                 </select>
               </section>

@@ -33,7 +33,7 @@ export default function ReportesView() {
     galpon: "",
   });
 
-  const [listaGalpones, setListaGalpones] = useState(["01", "02"]);
+  const [listaGalpones, setListaGalpones] = useState([]);
   const [datos, setDatos] = useState([]);
   const [reporteGenerado, setReporteGenerado] = useState(false);
 
@@ -62,40 +62,26 @@ export default function ReportesView() {
     galponPrincipal: "Sin datos",
   });
 
-  // Cargar galpones registrados dinámicamente desde API y localStorage
+  // Cargar solo los galpones registrados en Django.
   useEffect(() => {
+    let activo = true;
     async function cargarGalpones() {
       try {
-        const res = await api.get('/galpones/').catch(() => null);
-        const listaApi = Array.isArray(res) ? res : (res?.results || []);
-        const stored =
-          localStorage.getItem("historialgalpones") ||
-          localStorage.getItem("historialLotes");
-        const parsedStored = stored ? JSON.parse(stored) : [];
-        const combinados = [...listaApi, ...(Array.isArray(parsedStored) ? parsedStored : [])];
-
-        const base = new Set(["01", "02"]);
-        combinados.forEach((g) => {
-          const raw = g.galpon || g.lote;
-          if (raw) {
-            const limpio = String(raw).replace(/^galp[oó]n\s*/i, "").trim();
-            const pad = limpio.padStart(2, "0");
-            base.add(pad);
-          }
-        });
-
-        const galpsOrdenados = Array.from(base).sort((a, b) => {
-          const numA = parseInt(a, 10);
-          const numB = parseInt(b, 10);
-          if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
-          return String(a).localeCompare(String(b));
-        });
-        setListaGalpones(galpsOrdenados);
-      } catch {
-        setListaGalpones(["01", "02"]);
+        const respuesta = await api.get('/galpones/');
+        const lista = Array.isArray(respuesta) ? respuesta : (respuesta?.results || []);
+        const numeros = [...new Set(lista.map((galpon) => {
+          const raw = galpon.galp_numero_galpon ?? galpon.numeroGalpon ?? galpon.galpon ?? galpon.lote ?? galpon.galpon_id ?? galpon.id;
+          const digitos = String(raw ?? '').match(/\d+/)?.[0];
+          return digitos ? String(Number(digitos)) : '';
+        }).filter(Boolean))].sort((a, b) => Number(a) - Number(b));
+        if (activo) setListaGalpones(numeros);
+      } catch (error) {
+        console.error('No se pudieron cargar los galpones de Reportes.', error);
+        if (activo) setListaGalpones([]);
       }
     }
     cargarGalpones();
+    return () => { activo = false; };
   }, []);
 
   const extraerFechaStr = (f) => {

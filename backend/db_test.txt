@@ -1,0 +1,6 @@
+Notificaciones count: 0
+Trazabilidad count: 0
+Produccion count: 2
+Clasificacion count: 2
+Finanzas count: 2
+Usuarios count: 5

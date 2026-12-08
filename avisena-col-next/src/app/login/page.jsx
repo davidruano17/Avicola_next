@@ -68,7 +68,10 @@ export default function Forminiciosesion() {
 
       if (res.ok) {
         const data = await res.json();
-        localStorage.setItem('user_token', data.access || 'dummy-token');
+        if (!data.access) {
+          throw new Error('El backend no devolvió un token de acceso válido.');
+        }
+        localStorage.setItem('user_token', data.access);
         if (data.refresh) localStorage.setItem('refresh_token', data.refresh);
 
         let roleId = 'admin';
@@ -107,84 +110,11 @@ export default function Forminiciosesion() {
         return; // ¡IMPORTANTE! Si el backend está disponible y rechazó las credenciales, NUNCA permitir el acceso.
       }
     } catch (apiErr) {
-      console.warn("Fallo de conexión con el backend, verificando credenciales locales de contingencia:", apiErr);
-    }
-
-    // 2. Modo contingencia (offline / servidor no disponible):
-    // Validar estrictamente contraseñas predeterminadas para los roles demo
-    const emailLower = trimmedEmail.toLowerCase();
-    const contrasenasDemo = {
-      admin: 'admin123',
-      'admin@avisena.com': 'admin123',
-      aprendiz: 'aprendiz123',
-      'aprendiz@avisena.com': 'aprendiz123',
-      investigador: 'investigador123',
-      'investigador@avisena.com': 'investigador123',
-    };
-
-    if (contrasenasDemo[emailLower] !== undefined) {
-      if (trimmedPassword !== contrasenasDemo[emailLower]) {
-        setCargando(false);
-        setErrorMessage('Credenciales de acceso incorrectas. Verifique correo y contraseña.');
-        setError(true);
-        setTimeout(() => setError(false), 5000);
-        return;
-      }
-
-      let roleId = 'admin';
-      if (emailLower.includes('aprendiz')) roleId = 'aprendiz';
-      else if (emailLower.includes('investigador')) roleId = 'investigador';
-
-      localStorage.setItem('user_token', 'token-' + roleId);
-      localStorage.setItem('user_id', roleId);
-      router.push('/dashboard');
-      return;
-    }
-
-    // 3. Autenticación con usuarios registrados localmente (localStorage)
-    const usuariosGuardados = JSON.parse(localStorage.getItem('usuarios')) || [];
-    const usuarioEncontrado = usuariosGuardados.find(
-      (u) =>
-        (u.email && u.email.trim().toLowerCase() === emailLower) ||
-        (u.documento && String(u.documento).trim() === emailLower)
-    );
-
-    if (usuarioEncontrado) {
-      if (usuarioEncontrado.estado && usuarioEncontrado.estado.toUpperCase() === 'INACTIVO') {
-        setCargando(false);
-        setErrorMessage('Esta cuenta de usuario se encuentra inactiva.');
-        setError(true);
-        setTimeout(() => setError(false), 5000);
-        return;
-      }
-
-      // Validar contraseña requerida de forma estricta
-      if (!usuarioEncontrado.password || usuarioEncontrado.password !== trimmedPassword) {
-        setCargando(false);
-        setErrorMessage('Credenciales de acceso incorrectas. Verifique correo y contraseña.');
-        setError(true);
-        setTimeout(() => setError(false), 5000);
-        return;
-      }
-
-      let roleId = 'admin';
-      const rolStr = (usuarioEncontrado.rol || '').toLowerCase();
-      if (rolStr.includes('aprendiz')) {
-        roleId = 'aprendiz';
-      } else if (rolStr.includes('investigador')) {
-        roleId = 'investigador';
-      }
-
-      localStorage.setItem('user_token', 'token-' + (usuarioEncontrado.id || Date.now()));
-      localStorage.setItem('user_id', roleId);
-      localStorage.setItem(`user_profile_${roleId}`, JSON.stringify({
-        name: usuarioEncontrado.nombre,
-        email: usuarioEncontrado.email,
-        role: usuarioEncontrado.rol,
-        avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(usuarioEncontrado.nombre)}&background=49e619&color=000`
-      }));
-
-      router.push('/dashboard');
+      console.warn('No fue posible conectar con el servicio de autenticación:', apiErr);
+      setCargando(false);
+      setErrorMessage('No se pudo conectar con el servidor. Inténtelo de nuevo cuando el servicio esté disponible.');
+      setError(true);
+      setTimeout(() => setError(false), 5000);
       return;
     }
 

@@ -349,7 +349,7 @@ export default function RolesGestionUsuarios({
             <section className="px-6 py-6">
               <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed">
                 ¿Está seguro de que desea eliminar el rol{" "}
-                <strong className="text-slate-900 dark:text-white font-bold">"{rolAEliminar}"</strong>?
+                <strong className="text-slate-900 dark:text-white font-bold">&quot;{rolAEliminar}&quot;</strong>?
               </p>
             </section>
 
@@ -416,7 +416,7 @@ export default function RolesGestionUsuarios({
             <section className="px-6 py-6">
               <p className="text-slate-600 dark:text-slate-300 text-sm leading-relaxed">
                 El rol{" "}
-                <strong className="text-slate-900 dark:text-white font-bold">"{rolAEliminar}"</strong> no
+                <strong className="text-slate-900 dark:text-white font-bold">&quot;{rolAEliminar}&quot;</strong> no
                 puede eliminarse porque está asignado a uno o más usuarios.
               </p>
               <p className="text-slate-500 dark:text-slate-400 text-sm mt-3">

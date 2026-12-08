@@ -1,6 +1,5 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from rest_framework_simplejwt.views import TokenRefreshView
 from .views import (
     LoginView,
     PerfilUsuarioView,
@@ -10,16 +9,19 @@ from .views import (
     SolicitarRecuperacionPasswordView,
     VerificarCodigoRecuperacionView,
     RestablecerPasswordView,
+    UsuarioTokenRefreshView,
 )
+from .assistant import chat_asistente
 
 router = DefaultRouter()
 router.register(r'roles', RolViewSet, basename='rol')
 router.register(r'usuarios', UsuarioViewSet, basename='usuario')
 
 urlpatterns = [
+    path('asistente/chat/', chat_asistente, name='asistente_chat'),
     # Autenticación JWT y Gestión de Contraseñas
     path('auth/login/', LoginView.as_view(), name='token_obtain_pair'),
-    path('auth/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('auth/refresh/', UsuarioTokenRefreshView.as_view(), name='token_refresh'),
     path('auth/me/', PerfilUsuarioView.as_view(), name='perfil_usuario'),
     path('auth/cambiar-contrasena/', CambiarPasswordView.as_view(), name='cambiar_password'),
 

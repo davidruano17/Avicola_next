@@ -21,19 +21,11 @@ export default function MorbilidadView() {
   useEffect(() => {
     async function cargarMorbilidad() {
       try {
-        await api.sincronizarPendientes().catch(() => { });
-        const res = await api.get('/sanidad/morbilidad/').catch(() => null);
+        const res = await api.get('/sanidad/morbilidad/');
         const lista = Array.isArray(res) ? res : (res?.results || []);
-        if (lista.length > 0) {
-          setRegistros(lista);
-          localStorage.setItem('historialMorbilidad', JSON.stringify(lista));
-        } else {
-          const data = JSON.parse(localStorage.getItem('historialMorbilidad')) || [];
-          setRegistros(data);
-        }
-      } catch (err) {
-        const data = JSON.parse(localStorage.getItem('historialMorbilidad')) || [];
-        setRegistros(data);
+        setRegistros(lista);
+      } catch {
+        setRegistros([]);
       }
     }
     cargarMorbilidad();
@@ -62,27 +54,28 @@ export default function MorbilidadView() {
     };
 
 
-    let registroFinal = nuevoRegistro;
+    let registroFinal;
     try {
       if (editRegistro) {
-        // Si es edición y tiene un ID real de base de datos, intenta actualizar en la API
-        if (typeof editRegistro.id === 'number' && editRegistro.id < 100000000000) {
-          const res = await api.put(`/sanidad/morbilidad/${editRegistro.id}/`, nuevoRegistro);
-          if (res && res.id) registroFinal = res;
+        if (typeof editRegistro.id !== 'number' || editRegistro.id >= 100000000000) {
+          throw new Error('El registro aún no tiene un identificador persistido en el servidor.');
         }
+        registroFinal = await api.put(`/sanidad/morbilidad/${editRegistro.id}/`, nuevoRegistro);
       } else {
-        const res = await api.post('/sanidad/morbilidad/', nuevoRegistro);
-        if (res && res.id) registroFinal = res;
+        registroFinal = await api.post('/sanidad/morbilidad/', nuevoRegistro);
+      }
+      if (!registroFinal?.id) {
+        throw new Error('El servidor no confirmó el registro de morbilidad.');
       }
     } catch (err) {
-      console.warn("Fallo al guardar morbilidad en API, usando respaldo local:", err);
+      showNotification('No se guardó el registro', err?.message || 'No se pudo persistir en el servidor.');
+      return;
     }
 
     const nuevosRegistros = editRegistro
-      ? registros.map((registro) => registro.id === editRegistro.id ? nuevoRegistro : registro)
-      : [nuevoRegistro, ...registros];
+      ? registros.map((registro) => registro.id === editRegistro.id ? registroFinal : registro)
+      : [registroFinal, ...registros];
 
-    localStorage.setItem('historialMorbilidad', JSON.stringify(nuevosRegistros));
     setRegistros(nuevosRegistros);
 
     showNotification(
@@ -100,16 +93,17 @@ export default function MorbilidadView() {
     if (registroPendienteEliminar === null) return;
 
     try {
-      if (typeof registroPendienteEliminar === 'number' && registroPendienteEliminar < 100000000000) {
-        await api.delete(`/sanidad/morbilidad/${registroPendienteEliminar}/`);
+      if (typeof registroPendienteEliminar !== 'number' || registroPendienteEliminar >= 100000000000) {
+        throw new Error('El registro aún no tiene un identificador persistido en el servidor.');
       }
+      await api.delete(`/sanidad/morbilidad/${registroPendienteEliminar}/`);
     } catch (err) {
-      console.warn("Fallo al eliminar morbilidad en API, aplicando respaldo local:", err);
+      showNotification('No se eliminó el registro', err?.message || 'No se pudo eliminar en el servidor.');
+      return;
     }
 
     const nuevosRegistros = registros.filter((registro) => registro.id !== registroPendienteEliminar);
 
-    localStorage.setItem('historialMorbilidad', JSON.stringify(nuevosRegistros));
     setRegistros(nuevosRegistros);
     setRegistroPendienteEliminar(null);
     showNotification('Registro eliminado', 'El registro de morbilidad fue borrado correctamente.');

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import ModalHistorial from "@/components/ModalHistorial";
+import ConfirmDeleteModal from "@/components/ConfirmDeleteModal";
 import api from "@/services/api";
 
 const normalizarGalpon = (galpon) => String(galpon || "")
@@ -10,6 +11,12 @@ const normalizarGalpon = (galpon) => String(galpon || "")
   .replace(/^galpon\s*/i, "")
   .trim()
   .toLowerCase();
+
+const normalizarHora = (hora) => {
+  const coincidencia = String(hora || "").trim().match(/^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/);
+  if (!coincidencia) return "";
+  return `${coincidencia[1].padStart(2, "0")}:${coincidencia[2]}`;
+};
 
 const convertirFechaADiaUtc = (fecha) => {
   const partes = String(fecha || "").slice(0, 10).split("-").map(Number);
@@ -70,6 +77,8 @@ const DashboardProduccion = () => {
 
   /* ─── MODALES ─── */
   const [isModalRecoleccionOpen, setIsModalRecoleccionOpen] = useState(false);
+  const [guardandoRecoleccion, setGuardandoRecoleccion] = useState(false);
+  const envioRecoleccionEnCurso = useRef(false);
   const [isModalIcaAlimentoOpen, setIsModalIcaAlimentoOpen] = useState(false);
   const [isHistorialOpen, setIsHistorialOpen] = useState(false);
 
@@ -92,6 +101,8 @@ const DashboardProduccion = () => {
   const [produccionesPendientes, setProduccionesPendientes] = useState([]);
   const [produccionEnEdicion, setProduccionEnEdicion] = useState(null);
   const [historial, setHistorial] = useState([]);
+  const [eliminacionProduccion, setEliminacionProduccion] = useState(null);
+  const [eliminandoProduccion, setEliminandoProduccion] = useState(false);
   const [datosProduccionCargados, setDatosProduccionCargados] = useState(false);
   const [alimentoInput, setAlimentoInput] = useState("");
   const [alimentoEnEdicion, setAlimentoEnEdicion] = useState(null);
@@ -264,13 +275,19 @@ const DashboardProduccion = () => {
           localStorage.setItem("historialgalpones", JSON.stringify(gList));
         }
 
-        const pList = Array.isArray(pendientesRes) ? pendientesRes : (pendientesRes?.results || []);
-        if (pList.length > 0) {
+        if (pendientesRes !== null) {
+          const pListRaw = Array.isArray(pendientesRes) ? pendientesRes : (pendientesRes?.results || []);
+          const pList = pListRaw.map((registro) => ({
+            ...registro,
+            hora: normalizarHora(registro.hora || registro.prod_hora_recoleccion),
+          }));
           const guardados = JSON.parse(localStorage.getItem("produccionesPendientes") || "[]");
-          const pendientesLocales = guardados.filter(g =>
-            !pList.some(p => String(p.id) === String(g.id)) &&
-            (typeof g.id === 'string' && g.id.startsWith('temp_') || Number(g.id) > 100000000000)
-          );
+          const idsServidor = new Set(pList.map((registro) => String(registro.id ?? registro.produccion_id)));
+          const pendientesLocales = guardados.filter((registro) => {
+            const id = registro.id ?? registro.produccion_id;
+            const esTemporal = (typeof id === 'string' && id.startsWith('temp_')) || Number(id) > 100000000000;
+            return esTemporal && !idsServidor.has(String(id));
+          });
           const combinadosP = [...pendientesLocales, ...pList];
           setProduccionesPendientes(combinadosP);
           localStorage.setItem("produccionesPendientes", JSON.stringify(combinadosP));
@@ -279,7 +296,11 @@ const DashboardProduccion = () => {
           if (p) setProduccionesPendientes(JSON.parse(p));
         }
 
-        const hList = Array.isArray(historialRes) ? historialRes : (historialRes?.results || []);
+        const hListRaw = Array.isArray(historialRes) ? historialRes : (historialRes?.results || []);
+        const hList = hListRaw.map((registro) => ({
+          ...registro,
+          hora: normalizarHora(registro.hora || registro.prod_hora_recoleccion),
+        }));
         if (hList.length > 0) {
           const guardadosH = JSON.parse(localStorage.getItem("historial") || "[]");
           const pendientesLocalesH = guardadosH.filter(g =>
@@ -320,12 +341,18 @@ const DashboardProduccion = () => {
 
         const sh = localStorage.getItem(`huevosMes_${mesActual}`);
         if (sh) setHuevosMes(JSON.parse(sh));
-      } catch {
+      } catch (error) {
         console.error("No se pudieron cargar los datos de producción guardados.", error);
         const p = localStorage.getItem("produccionesPendientes");
-        if (p) setProduccionesPendientes(JSON.parse(p));
+        if (p) setProduccionesPendientes(JSON.parse(p).map((registro) => ({
+          ...registro,
+          hora: normalizarHora(registro.hora || registro.prod_hora_recoleccion),
+        })));
         const h = localStorage.getItem("historial");
-        if (h) setHistorial(JSON.parse(h));
+        if (h) setHistorial(JSON.parse(h).map((registro) => ({
+          ...registro,
+          hora: normalizarHora(registro.hora || registro.prod_hora_recoleccion),
+        })));
         const sa = localStorage.getItem(`alimentoMes_${mesActual}`);
         if (sa) setAlimentoMes(JSON.parse(sa));
         const sh = localStorage.getItem(`huevosMes_${mesActual}`);
@@ -475,6 +502,7 @@ const DashboardProduccion = () => {
   ════════════════════════════════════════════ */
   const handleRecoleccionSubmit = async (e) => {
     e.preventDefault();
+    if (envioRecoleccionEnCurso.current) return;
 
     const nombreTrimmed = nombreTrabajador.trim();
     if (etapaGalponSeleccionado?.fechaAnteriorAlIngreso) {
@@ -504,13 +532,34 @@ const DashboardProduccion = () => {
       clasificado: false,
     };
 
+    envioRecoleccionEnCurso.current = true;
+    setGuardandoRecoleccion(true);
+
     if (produccionEnEdicion) {
+      const produccionIdActualizada = Number(produccionEnEdicion.id);
+      if (produccionEnEdicion.clasificado) {
+        sessionStorage.setItem('avisena_actualizacion_produccion_clasificada', JSON.stringify({
+          produccionId: produccionIdActualizada,
+          produccion,
+        }));
+        setProduccionEnEdicion(null);
+        handleLimpiarFormulario();
+        setIsModalRecoleccionOpen(false);
+        window.location.href = `/registro_clasificacion?editar_produccion=${produccionIdActualizada}`;
+        return;
+      }
+
       try {
-        if (produccionEnEdicion.id && typeof produccionEnEdicion.id === 'number' && produccionEnEdicion.id < 100000000000) {
-          await api.put(`/produccion/${produccionEnEdicion.id}/`, produccion);
+        if (typeof produccionEnEdicion.id !== 'number' || produccionEnEdicion.id >= 100000000000) {
+          throw new Error('El registro de producción aún no tiene un ID persistido.');
         }
+        await api.put(`/produccion/${produccionEnEdicion.id}/`, produccion);
+        window.dispatchEvent(new Event('avisena:notifications-updated'));
       } catch (err) {
-        console.warn("Fallo al actualizar producción en API, usando respaldo local:", err);
+        envioRecoleccionEnCurso.current = false;
+        setGuardandoRecoleccion(false);
+        alert(err?.message || 'No se pudo actualizar la producción en el servidor.');
+        return;
       }
       setHuevosMes(prev => ({
         ...prev,
@@ -547,13 +596,18 @@ const DashboardProduccion = () => {
       );
       setProduccionEnEdicion(null);
     } else {
-      let newId = Date.now();
+      let registroCreado;
       try {
-        const res = await api.post('/produccion/', produccion);
-        if (res && res.id) newId = res.id;
+        registroCreado = await api.post('/produccion/', produccion);
+        if (!registroCreado?.id) throw new Error('El servidor no confirmó el registro de producción.');
+        window.dispatchEvent(new Event('avisena:notifications-updated'));
       } catch (err) {
-        console.warn("Fallo al guardar producción en API, usando respaldo local:", err);
+        envioRecoleccionEnCurso.current = false;
+        setGuardandoRecoleccion(false);
+        alert(err?.message || 'No se pudo guardar la producción en el servidor.');
+        return;
       }
+      const newId = registroCreado.id;
       setHuevosMes(prev => ({
         ...prev,
         buenos: prev.buenos + produccion.huevosBuenos,
@@ -580,6 +634,8 @@ const DashboardProduccion = () => {
       }, ...prev]);
     }
 
+    envioRecoleccionEnCurso.current = false;
+    setGuardandoRecoleccion(false);
     handleLimpiarFormulario();
     setIsModalRecoleccionOpen(false);
   };
@@ -590,7 +646,7 @@ const DashboardProduccion = () => {
     setEdadSemanasRecoleccion(produccion.edadSemanas);
     setNombreTrabajador(produccion.trabajador);
     setGalponOrigen(produccion.galpon);
-    setHora(produccion.hora || horaActual);
+    setHora(normalizarHora(produccion.hora || produccion.prod_hora_recoleccion) || horaActual);
     setJornada(produccion.jornada || "Mañana");
     setHuevosBuenos(produccion.huevosBuenos.toString());
     setHuevosRotosInput(produccion.huevosRotos.toString());
@@ -598,6 +654,45 @@ const DashboardProduccion = () => {
     setNotas(produccion.notas || "");
     setLineaGenetica(produccion.lineaGenetica || "");
     setIsModalRecoleccionOpen(true);
+  };
+
+  useEffect(() => {
+    if (!datosProduccionCargados) return;
+    const params = new URLSearchParams(window.location.search);
+    const produccionId = params.get('editar_produccion');
+    if (!produccionId) return;
+
+    const registro = historial.find((item) =>
+      String(item.id ?? item.produccion_id) === String(produccionId)
+    );
+    if (!registro) {
+      alert('No se encontró la producción vinculada en el Historial Completo.');
+      window.history.replaceState({}, document.title, window.location.pathname);
+      return;
+    }
+
+    window.history.replaceState({}, document.title, window.location.pathname);
+    let registroParaEditar = registro;
+    try {
+      const borrador = JSON.parse(sessionStorage.getItem('avisena_actualizacion_produccion_clasificada') || 'null');
+      if (borrador && String(borrador.produccionId) === String(produccionId)) {
+        registroParaEditar = { ...registro, ...borrador.produccion, clasificado: true };
+      }
+    } catch {
+      sessionStorage.removeItem('avisena_actualizacion_produccion_clasificada');
+    }
+
+    setIsHistorialOpen(true);
+    abrirEdicionProduccion(registroParaEditar);
+  }, [datosProduccionCargados, historial]);
+
+  const eliminarProduccionPendiente = (produccion) => {
+    const id = Number(produccion?.id ?? produccion?.produccion_id);
+    if (!Number.isInteger(id) || id <= 0 || id >= 100000000000) {
+      alert('Esta producción no tiene un identificador persistido válido.');
+      return;
+    }
+    setEliminacionProduccion({ tipo: 'pendiente', item: produccion });
   };
 
   const handleLimpiarFormulario = () => {
@@ -622,17 +717,18 @@ const DashboardProduccion = () => {
     if (!isNaN(kg) && kg > 0) {
       if (alimentoEnEdicion) {
         try {
-          if (alimentoEnEdicion.id && Number(alimentoEnEdicion.id) < 100000000000) {
-            await api.put(`/produccion/alimentacion/${alimentoEnEdicion.id}/`, {
-              fecha: alimentoEnEdicion.fecha || hoy,
-              galpon: galponOrigen,
-              kg,
-              cantidad: kg,
-              observaciones: "Registro diario de alimentación",
-            });
+          if (!alimentoEnEdicion.id || Number(alimentoEnEdicion.id) >= 100000000000) {
+            throw new Error('El registro de alimentación aún no tiene un ID persistido.');
           }
+          await api.put(`/produccion/alimentacion/${alimentoEnEdicion.id}/`, {
+            fecha: alimentoEnEdicion.fecha || hoy,
+            galpon: galponOrigen,
+            kg,
+            cantidad: kg,
+          });
         } catch (err) {
-          console.warn("Fallo al actualizar alimentación en API, usando respaldo local:", err);
+          alert(err?.message || 'No se pudo actualizar la alimentación en el servidor.');
+          return;
         }
         setAlimentoMes(prev => {
           const nuevosRegistros = prev.registros.map(r =>
@@ -647,22 +743,21 @@ const DashboardProduccion = () => {
         });
         setAlimentoEnEdicion(null);
       } else {
-        let nuevoAlimentoId = Date.now();
+        let nuevoAlimento;
         try {
-          const res = await api.post('/produccion/alimentacion/', {
+          nuevoAlimento = await api.post('/produccion/alimentacion/', {
             fecha: hoy,
             galpon: galponOrigen,
             kg,
             cantidad: kg,
-            costo: 0,
-            observaciones: "Registro diario de alimentación",
           });
-          if (res && res.id) nuevoAlimentoId = res.id;
+          if (!nuevoAlimento?.id) throw new Error('El servidor no confirmó el registro de alimentación.');
         } catch (err) {
-          console.warn("Fallo al guardar alimentación en API, usando respaldo local:", err);
+          alert(err?.message || 'No se pudo guardar la alimentación en el servidor.');
+          return;
         }
         setAlimentoMes(prev => {
-          const nuevosRegistros = [...prev.registros, { id: nuevoAlimentoId, fecha: hoy, kg }];
+          const nuevosRegistros = [...prev.registros, { id: nuevoAlimento.id, fecha: hoy, kg }];
           const nuevoTotal = nuevosRegistros.reduce((sum, r) => sum + Number(r.kg || 0), 0);
           return {
             ...prev,
@@ -689,11 +784,13 @@ const DashboardProduccion = () => {
 
   const handleEliminarAlimento = async (id) => {
     try {
-      if (id && Number(id) < 100000000000) {
-        await api.delete(`/produccion/alimentacion/${id}/`);
+      if (!id || Number(id) >= 100000000000) {
+        throw new Error('El registro de alimentación aún no tiene un ID persistido.');
       }
+      await api.delete(`/produccion/alimentacion/${id}/`);
     } catch (err) {
-      console.warn("Fallo al eliminar alimentación en API, usando respaldo local:", err);
+      alert(err?.message || 'No se pudo eliminar la alimentación en el servidor.');
+      return;
     }
     setAlimentoMes(prev => {
       const nuevosRegistros = prev.registros.filter(r => r.id !== id);
@@ -728,48 +825,45 @@ const DashboardProduccion = () => {
       setHuevosMes(prev => ({ ...prev, buenos: 0, rotos: 0, descarte: 0 }));
   };
 
-  const handleExportHistorial = () => {
-    if (!historial?.length) return;
-    const headers = ["fecha", "hora", "jornada", "edad", "semanaProduccion", "galpon", "lineaGenetica",
-      "trabajador", "huevosBuenos", "huevosRotos", "descarte", "notas", "huevos", "alimento"];
-    const rows = historial.map(h => [
-      h.fecha, h.hora || "", h.jornada || "", h.edad, h.semanaProduccion ?? "", h.galpon, h.lineaGenetica || "",
-      h.trabajador || "", h.huevosBuenos || 0, h.huevosRotos || 0,
-      h.descarte || 0, h.notas || "", h.huevos, h.alimento || 0,
-    ]);
-    const csv = [headers.join(","),
-    ...rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(","))
-    ].join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = `historial_${hoy}.csv`;
-    document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(url);
+  const handleDeleteItem = (i) => {
+    const item = historial[i];
+    if (item) setEliminacionProduccion({ tipo: 'historial', item });
   };
 
-  const handleDeleteItem = async (i) => {
-    const item = historial[i];
-    if (item?.id && Number(item.id) < 100000000000) {
-      try {
-        await api.delete(`/produccion/${item.id}/`);
-      } catch (err) {
-        console.warn("Fallo al eliminar producción en API, usando respaldo local:", err);
+  const confirmarEliminacionProduccion = async () => {
+    if (!eliminacionProduccion || eliminandoProduccion) return;
+    const { tipo, item } = eliminacionProduccion;
+
+    const id = Number(item?.id ?? item?.produccion_id);
+    if (!Number.isInteger(id) || id <= 0 || id >= 100000000000) {
+      alert('Esta producción no tiene un identificador persistido válido.');
+      setEliminacionProduccion(null);
+      return;
+    }
+
+    setEliminandoProduccion(true);
+    try {
+      await api.delete(`/produccion/${id}/`);
+      window.dispatchEvent(new Event('avisena:notifications-updated'));
+      setHistorial((prev) => prev.filter((registro) => Number(registro.id) !== id));
+      setProduccionesPendientes((prev) => prev.filter((registro) => Number(registro.id) !== id));
+
+      if (tipo === 'pendiente' && String(item.fecha || '').startsWith(mesActual)) {
+        const buenos = Number(item.huevosBuenos || 0);
+        const rotos = Number(item.huevosRotos || 0);
+        const descarteActual = Number(item.descarte || 0);
+        setHuevosMes((prev) => ({
+          ...prev,
+          buenos: Math.max(0, Number(prev.buenos || 0) - buenos),
+          rotos: Math.max(0, Number(prev.rotos || 0) - rotos),
+          descarte: Math.max(0, Number(prev.descarte || 0) - descarteActual),
+        }));
       }
-    }
-    setHistorial(prev => prev.filter((_, idx) => idx !== i));
-    if (item?.id) {
-      setProduccionesPendientes(prev => prev.filter(p => String(p.id) !== String(item.id)));
-    }
-  };
-  const handleClearHistorial = async () => {
-    if (window.confirm("¿Borrar todo el historial? Esta acción no se puede deshacer.")) {
-      await Promise.allSettled(
-        historial
-          .filter(item => item?.id && Number(item.id) < 100000000000)
-          .map(item => api.delete(`/produccion/${item.id}/`))
-      );
-      setHistorial([]);
-      setProduccionesPendientes([]);
+      setEliminacionProduccion(null);
+    } catch (err) {
+      alert(err?.message || 'No se pudo eliminar la producción en el servidor.');
+    } finally {
+      setEliminandoProduccion(false);
     }
   };
 
@@ -970,7 +1064,7 @@ const DashboardProduccion = () => {
                     produccionesPendientes.map(item => (
                       <tr key={item.id} className="hover:bg-slate-50/50 dark:hover:bg-zinc-800/20 transition-colors">
                         <td className="px-4 py-4 text-sm font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">{item.fecha}</td>
-                        <td className="px-4 py-4 text-sm font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">{item.hora || "-"}</td>
+                        <td className="px-4 py-4 text-sm font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">{normalizarHora(item.hora || item.prod_hora_recoleccion) || "-"}</td>
                         <td className="px-4 py-4 whitespace-nowrap">
                           <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
                             {item.jornada || "Mañana"}
@@ -993,11 +1087,15 @@ const DashboardProduccion = () => {
                               Clasificar
                             </button>
                             <button onClick={() => abrirEdicionProduccion(item)} title="Editar"
-                              className="flex items-center justify-center h-8 w-8 rounded-lg
-                                         text-slate-400 hover:text-[#2ea66d] hover:bg-slate-100
-                                         dark:hover:bg-zinc-800 transition-all bg-transparent
-                                         border border-[#2ea66d]/30 cursor-pointer">
-                              <span className="material-symbols-outlined text-lg">edit</span>
+                              className="flex h-9 w-9 items-center justify-center rounded-xl border-0
+                                         bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors cursor-pointer">
+                              <span className="material-symbols-outlined">edit</span>
+                            </button>
+                            <button type="button" onClick={() => eliminarProduccionPendiente(item)} title="Eliminar producción"
+                              aria-label="Eliminar producción pendiente"
+                              className="flex h-9 w-9 items-center justify-center rounded-xl border-0
+                                         bg-red-50 text-red-600 hover:bg-red-100 transition-colors cursor-pointer">
+                              <span className="material-symbols-outlined">delete</span>
                             </button>
                           </div>
                         </td>
@@ -1005,7 +1103,7 @@ const DashboardProduccion = () => {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan="11" className="px-4 py-10 text-center text-sm text-slate-400">
+                      <td colSpan="12" className="px-4 py-10 text-center text-sm text-slate-400">
                         No hay producciones pendientes de clasificar.
                       </td>
                     </tr>
@@ -1025,9 +1123,19 @@ const DashboardProduccion = () => {
         isOpen={isHistorialOpen}
         onClose={() => setIsHistorialOpen(false)}
         historial={historial}
-        onExport={handleExportHistorial}
         onDeleteItem={handleDeleteItem}
-        onClear={handleClearHistorial}
+        onEditItem={(item) => {
+          setIsHistorialOpen(false);
+          abrirEdicionProduccion(item);
+        }}
+      />
+      <ConfirmDeleteModal
+        open={Boolean(eliminacionProduccion)}
+        title="¿Estás seguro de eliminar este registro?"
+        description={`Se eliminará la producción del ${eliminacionProduccion?.item?.fecha || 'registro seleccionado'}. Esta acción no se puede deshacer.`}
+        onCancel={() => setEliminacionProduccion(null)}
+        onConfirm={confirmarEliminacionProduccion}
+        loading={eliminandoProduccion}
       />
 
       {/* ════════════════════════════════════════════════════════════
@@ -1368,7 +1476,7 @@ const DashboardProduccion = () => {
         <dialog open className="fixed inset-0 z-50 overflow-y-auto bg-transparent flex
                                 items-center justify-center min-h-screen p-4 m-0 w-full max-w-none">
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm"
-            onClick={() => { handleLimpiarFormulario(); setIsModalRecoleccionOpen(false); }} />
+            onClick={() => { if (guardandoRecoleccion) return; handleLimpiarFormulario(); setIsModalRecoleccionOpen(false); }} />
 
           <article className="relative bg-white dark:bg-zinc-900 rounded-3xl text-left
                               overflow-y-auto shadow-2xl w-full max-w-xl border
@@ -1381,7 +1489,7 @@ const DashboardProduccion = () => {
                 {produccionEnEdicion ? "Editar Recolección" : "Nueva Recolección de Huevos"}
               </h3>
               <button
-                onClick={() => { handleLimpiarFormulario(); setIsModalRecoleccionOpen(false); }}
+                onClick={() => { if (guardandoRecoleccion) return; handleLimpiarFormulario(); setIsModalRecoleccionOpen(false); }}
                 className="text-slate-400 hover:text-slate-700 p-1 bg-transparent border-none cursor-pointer"
               >
                 <span className="material-symbols-outlined">close</span>
@@ -1525,12 +1633,14 @@ const DashboardProduccion = () => {
 
               <div className="flex flex-col sm:flex-row gap-4 pt-4
                              border-t border-slate-50 dark:border-zinc-800">
-                <button type="submit"
+                <button type="submit" disabled={guardandoRecoleccion} aria-busy={guardandoRecoleccion}
                   className="flex-1 bg-primary hover:bg-[#3dbd14] text-black font-bold py-3
-                             rounded-xl transition-all cursor-pointer text-sm border-none">
-                  {produccionEnEdicion ? "Actualizar Registro" : "Guardar Registro"}
+                             rounded-xl transition-all cursor-pointer text-sm border-none disabled:opacity-60 disabled:cursor-not-allowed">
+                  {guardandoRecoleccion ? "Guardando..." : (produccionEnEdicion
+                    ? produccionEnEdicion.clasificado ? "Actualizar y continuar a clasificación" : "Actualizar Registro"
+                    : "Guardar Registro")}
                 </button>
-                <button type="button" onClick={handleLimpiarFormulario}
+                <button type="button" onClick={handleLimpiarFormulario} disabled={guardandoRecoleccion}
                   className="flex-1 border border-[#3dbd14] text-black dark:text-white font-bold
                              py-3 rounded-xl hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20
                              transition-all cursor-pointer text-sm bg-transparent">

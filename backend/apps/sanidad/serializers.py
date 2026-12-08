@@ -119,7 +119,12 @@ class MortalidadAvesSerializer(serializers.ModelSerializer):
         # Resolver Galpón (priorizando galponId explícito si se selecciona un lote específico)
         raw_galpon = data.get('galpon')
         raw_galpon_id = data.get('galponId') or data.get('galpon_id')
-        galpon_obj = resolver_galpon(raw_galpon or raw_galpon_id, galpon_id_explicit=raw_galpon_id)
+        galpon_valor = raw_galpon or raw_galpon_id
+        galpon_obj = (
+            self.instance.galpon
+            if self.instance and not galpon_valor
+            else resolver_galpon(galpon_valor, galpon_id_explicit=raw_galpon_id)
+        )
 
         # Mapear edad nativa a la columna de base de datos mort_edad_semanas
         raw_edad = data.get('edad') or data.get('semanadevida') or data.get('mort_edad_semanas')
@@ -269,7 +274,11 @@ class MorbilidadAvesSerializer(serializers.ModelSerializer):
 
         # Resolver Galpón
         raw_galpon = data.get('galpon') or data.get('galpon_id') or data.get('lote')
-        galpon_obj = resolver_galpon(raw_galpon)
+        galpon_obj = (
+            self.instance.galpon
+            if self.instance and not raw_galpon
+            else resolver_galpon(raw_galpon)
+        )
 
         # Empacar accion, observaciones y responsable en morb_concepto_veterinario
         accion = str(data.get('accion') or data.get('accion_inmediata') or '').strip()
@@ -450,7 +459,11 @@ class TratamientoAvesSerializer(serializers.ModelSerializer):
 
         # Resolver Galpón
         raw_galpon = data.get('galpon') or data.get('galpon_id')
-        galpon_obj = resolver_galpon(raw_galpon)
+        galpon_obj = (
+            self.instance.galpon
+            if self.instance and not raw_galpon
+            else resolver_galpon(raw_galpon)
+        )
 
         # Autonomía de Tratamientos: resolver o asociar morbilidad sin forzar al frontend
         raw_morb = data.get('morbilidad') or data.get('morbilidad_id')
