@@ -5,7 +5,7 @@
 backend/.env
 avisena-col-next/.env.local
 avisena-col-next/.env.*.local
-*.pem
+
 
 # Python
 node_modules/
