@@ -1,8 +1,8 @@
 /**
- * Servicio Central de Comunicación con la API REST de Django (AVISENA COL)
+ * Servicio Central de ComunicaciÃ³n con la API REST de Django (AVISENA COL)
  * Con soporte para:
- * 1. Renovación automática y silenciosa de tokens JWT (Silent Token Refresh).
- * 2. Cola de sincronización fuera de línea (Offline Sync Queue) para evitar pérdida de datos.
+ * 1. RenovaciÃ³n automÃ¡tica y silenciosa de tokens JWT (Silent Token Refresh).
+ * 2. Cola de sincronizaciÃ³n fuera de lÃ­nea (Offline Sync Queue) para evitar pÃ©rdida de datos.
  */
 
 const SYNC_QUEUE_KEY = 'avisena_sync_queue';
@@ -15,11 +15,11 @@ export function getApiBaseUrl() {
     try {
       parsed = new URL(configuredUrl);
     } catch {
-      throw new Error('NEXT_PUBLIC_API_URL debe ser una URL válida.');
+      throw new Error('NEXT_PUBLIC_API_URL debe ser una URL vÃ¡lida.');
     }
 
     if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
-      throw new Error('NEXT_PUBLIC_API_URL debe usar HTTPS en producción.');
+      throw new Error('NEXT_PUBLIC_API_URL debe usar HTTPS en producciÃ³n.');
     }
 
     if (
@@ -30,6 +30,8 @@ export function getApiBaseUrl() {
       parsed.hostname = window.location.hostname;
     }
 
+    const path = parsed.pathname.replace(/\/+$/, '');
+    parsed.pathname = path.endsWith('/api') ? path : path + '/api';
     return parsed.toString().replace(/\/+$/, '');
   }
 
@@ -51,7 +53,7 @@ function getAuthHeader() {
   return {};
 }
 
-// Control de promesa única para evitar múltiples renovaciones en paralelo
+// Control de promesa Ãºnica para evitar mÃºltiples renovaciones en paralelo
 let promesaRenovacionEnCurso = null;
 
 export async function renovarToken() {
@@ -83,8 +85,8 @@ export async function renovarToken() {
           return data.access;
         }
       } else if (res.status === 401 || res.status === 400) {
-        // El refresh token expiró (superó los 7 días de validez)
-        console.warn('[API Auth] La sesión ha caducado por completo.');
+        // El refresh token expirÃ³ (superÃ³ los 7 dÃ­as de validez)
+        console.warn('[API Auth] La sesiÃ³n ha caducado por completo.');
         localStorage.removeItem('user_token');
         localStorage.removeItem('refresh_token');
         localStorage.removeItem('user_id');
@@ -105,7 +107,7 @@ export async function renovarToken() {
 }
 
 // ==========================================
-// GESTIÓN DE COLA DE SINCRONIZACIÓN OFFLINE
+// GESTIÃ“N DE COLA DE SINCRONIZACIÃ“N OFFLINE
 // ==========================================
 
 export function encolarPendiente(item) {
@@ -122,7 +124,7 @@ export function encolarPendiente(item) {
     window.dispatchEvent(new CustomEvent('avisena:queue-updated', { detail: { cola } }));
     return nuevoElemento;
   } catch (e) {
-    console.error('[Sync Queue] Error al encolar petición offline:', e);
+    console.error('[Sync Queue] Error al encolar peticiÃ³n offline:', e);
   }
 }
 
@@ -216,7 +218,7 @@ export async function sincronizarPendientes() {
             }
           }
         } catch (_) {
-          // Servidor offline, se intentará en la próxima conexión
+          // Servidor offline, se intentarÃ¡ en la prÃ³xima conexiÃ³n
         }
       }
 
@@ -295,7 +297,7 @@ export async function sincronizarPendientes() {
 }
 
 // ==========================================
-// FUNCIÓN CENTRAL DE PETICIONES HTTP
+// FUNCIÃ“N CENTRAL DE PETICIONES HTTP
 // ==========================================
 
 async function request(endpoint, options = {}, isRetry = false) {
@@ -318,7 +320,7 @@ async function request(endpoint, options = {}, isRetry = false) {
   try {
     const response = await fetch(url, config);
 
-    // Renovación silenciosa ante HTTP 401
+    // RenovaciÃ³n silenciosa ante HTTP 401
     if (response.status === 401 && !isRetry && !endpoint.includes('auth/')) {
       const nuevoToken = await renovarToken();
       if (nuevoToken) {
@@ -344,7 +346,7 @@ async function request(endpoint, options = {}, isRetry = false) {
         if (entries.length > 0) {
           const [field, val] = entries[0];
           const text = Array.isArray(val) ? val[0] : String(val);
-          mensajeError = text || `${field}: error de validación`;
+          mensajeError = text || `${field}: error de validaciÃ³n`;
         }
       }
 
@@ -358,8 +360,8 @@ async function request(endpoint, options = {}, isRetry = false) {
   } catch (err) {
     const metodo = (config.method || 'GET').toUpperCase();
 
-    // Si falló por desconexión en operaciones de escritura (POST, PUT, PATCH, DELETE),
-    // guardar automáticamente en la cola offline para evitar pérdida de datos
+    // Si fallÃ³ por desconexiÃ³n en operaciones de escritura (POST, PUT, PATCH, DELETE),
+    // guardar automÃ¡ticamente en la cola offline para evitar pÃ©rdida de datos
     if (
       !err.status &&
       !isRetry &&
@@ -372,7 +374,7 @@ async function request(endpoint, options = {}, isRetry = false) {
         metodo,
         datos: typeof options.body === 'string' ? JSON.parse(options.body) : options.body,
       });
-      console.warn(`[API Offline] Petición encolada para sincronización automática cuando vuelva el servidor: [${metodo}] ${endpoint}`);
+      console.warn(`[API Offline] PeticiÃ³n encolada para sincronizaciÃ³n automÃ¡tica cuando vuelva el servidor: [${metodo}] ${endpoint}`);
     } else {
       console.warn(`[API Info] [${metodo}] ${url}:`, err?.message || err);
     }
@@ -416,7 +418,7 @@ export const api = {
     return request(endpoint, { method: 'DELETE' });
   },
 
-  // Auth específico
+  // Auth especÃ­fico
   login: async (email, password) => {
     const res = await request('auth/login/', {
       method: 'POST',
@@ -429,7 +431,7 @@ export const api = {
     return res;
   },
 
-  // Utilidades añadidas para sincronización y tokens
+  // Utilidades aÃ±adidas para sincronizaciÃ³n y tokens
   renovarToken,
   sincronizarPendientes,
   encolarPendiente,

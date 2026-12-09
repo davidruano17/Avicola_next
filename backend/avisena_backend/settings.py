@@ -1,3 +1,4 @@
+import logging
 import os
 import ssl
 
@@ -41,7 +42,7 @@ _allowed_hosts = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1' if DEBUG else 
 ALLOWED_HOSTS = [host.strip() for host in _allowed_hosts if host.strip()]
 
 if not DEBUG and not ALLOWED_HOSTS:
-    raise ImproperlyConfigured('ALLOWED_HOSTS debe contener el dominio de Render en producción.')
+    raise ImproperlyConfigured('ALLOWED_HOSTS debe contener el dominio de Render en producciÃƒÂ³n.')
 
 if 'testserver' not in ALLOWED_HOSTS and (DEBUG or 'test' in sys.argv):
 
@@ -182,24 +183,24 @@ _missing_db_config = [
 ]
 if _missing_db_config:
     raise ImproperlyConfigured(
-        'Faltan variables de conexión MySQL: '
+        'Faltan variables de conexiÃƒÂ³n MySQL: '
         + ', '.join(_missing_db_config)
     )
 
 _mysql_ca = os.getenv('DB_SSL_CA') or os.getenv('MYSQL_SSL_CA')
 if not DEBUG and not _mysql_ca:
-    raise ImproperlyConfigured('DB_SSL_CA o MYSQL_SSL_CA es obligatorio para MySQL en producción.')
+    raise ImproperlyConfigured('DB_SSL_CA o MYSQL_SSL_CA es obligatorio para MySQL en producciÃƒÂ³n.')
 
 _verify_mysql_certificate = os.getenv('MYSQL_SSL_VERIFY_CERT', 'True').strip().lower() in ('true', '1', 'yes')
 if not _verify_mysql_certificate and not DEBUG:
-    raise ImproperlyConfigured('No se permite desactivar la validación SSL de MySQL en producción.')
+    raise ImproperlyConfigured('No se permite desactivar la validaciÃƒÂ³n SSL de MySQL en producciÃƒÂ³n.')
 
 if _mysql_ca:
     _mysql_ca_path = Path(_mysql_ca).expanduser()
     if not _mysql_ca_path.is_absolute():
         _mysql_ca_path = BASE_DIR / _mysql_ca_path
     if not _mysql_ca_path.is_file():
-        raise ImproperlyConfigured(f'No se encontró el certificado CA de MySQL: {_mysql_ca_path}')
+        raise ImproperlyConfigured(f'No se encontrÃƒÂ³ el certificado CA de MySQL: {_mysql_ca_path}')
     _mysql_ssl_context = ssl.create_default_context(cafile=str(_mysql_ca_path))
 else:
     _mysql_ssl_context = ssl.create_default_context()
@@ -349,6 +350,32 @@ CSRF_TRUSTED_ORIGINS = [
     if origin.strip()
 ]
 
+class CorsPreflightAuditMiddleware:
+    """Logs only match/header booleans for failed CORS preflights."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        origin = request.headers.get('Origin', '').strip().rstrip('/')
+        if request.method == 'OPTIONS' and origin:
+            origin_allowed = origin in CORS_ALLOWED_ORIGINS
+            allow_origin_added = 'Access-Control-Allow-Origin' in response
+            if not origin_allowed or not allow_origin_added:
+                logging.getLogger('avisena.cors').warning(
+                    'cors_preflight debug=%s origin_allowed=%s csrf_origin_trusted=%s allow_origin_added=%s allowed_origin_count=%s',
+                    DEBUG,
+                    origin_allowed,
+                    origin in CSRF_TRUSTED_ORIGINS,
+                    allow_origin_added,
+                    len(CORS_ALLOWED_ORIGINS),
+                )
+        return response
+
+
+MIDDLEWARE.insert(0, 'avisena_backend.settings.CorsPreflightAuditMiddleware')
+
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_SSL_REDIRECT = os.getenv(
     'SECURE_SSL_REDIRECT', 'False' if DEBUG else 'True'
@@ -362,7 +389,7 @@ SECURE_HSTS_PRELOAD = False
 
 
 
-# Email Configuration (Soporte para recuperación de contraseñas)
+# Email Configuration (Soporte para recuperaciÃƒÂ³n de contraseÃƒÂ±as)
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
