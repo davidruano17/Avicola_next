@@ -1,0 +1,36 @@
+:root {
+  --md-primary-fg-color: #49e619;
+  --md-primary-fg-color--light: #71ed4d;
+  --md-primary-fg-color--dark: #3cd110;
+  --md-primary-bg-color: #111b0e;
+  --md-primary-bg-color--light: rgba(17, 27, 14, 0.7);
+  --md-accent-fg-color: #00695c;
+  --md-accent-fg-color--transparent: rgba(0, 105, 92, 0.1);
+}
+
+.md-tabs__list {
+  justify-content: center;
+  align-items: center;
+}
+
+@media screen and (min-width: 76.25em) {
+  .md-tabs {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    background-color: transparent;
+    pointer-events: none;
+  }
+
+  .md-tabs__list {
+    pointer-events: auto;
+  }
+
+  .md-tabs__link,
+  .md-tabs__link--active {
+    color: #111b0e !important;
+    opacity: 1 !important;
+  }
+}
